@@ -2,122 +2,133 @@
 
 import Link from "next/link";
 import { ArrowUpRight, Cpu } from "lucide-react";
-import { ProductGroup, formatPrice, getSpecSummaryLine } from "@/lib/types";
-import {
-  TIER_LABEL,
-  TIER_STYLE,
-  discountPct,
-  saveProductGroup,
-  storeTagClass,
-} from "@/lib/grouping";
+import { LiveMatchItem, MatchTier, ProductGroup, getSpecSummaryLine } from "@/lib/types";
+import { discountPct, saveProductGroup } from "@/lib/grouping";
+import { PriceDisplay } from "./PriceDisplay";
+import { StoreBadge } from "./StoreBadge";
 
 interface ProductCardProps {
   group: ProductGroup;
   onCompare: (key: string) => void;
 }
 
+function tierDisplay(tier: MatchTier, score: number): { label: string; cls: string } {
+  if (tier === "exact") {
+    return { label: "Exacta", cls: "font-semibold text-brand" };
+  }
+  if (tier === "similar") {
+    return {
+      label: `Similar ${Math.round(score)}%`,
+      cls: "font-medium text-warn tabular-nums",
+    };
+  }
+  return { label: "Relacionada", cls: "text-ink-muted" };
+}
+
+function cleanKicker(item: LiveMatchItem): string {
+  const brand = item.specs?.attributes?.Marca || item.specs?.attributes?.marca;
+  if (brand && !/^(gen[eé]rico|sin marca|no especifica)$/i.test(brand.trim())) {
+    return brand.trim();
+  }
+  const cat = item.specs?.category;
+  if (cat && !/^(producto|otro|gen[eé]rico)$/i.test(cat.trim())) {
+    return cat.charAt(0).toUpperCase() + cat.slice(1);
+  }
+  return item.department && item.department !== "otros" ? item.department : "Retail PE";
+}
+
+function cleanSpecsText(raw: string): string {
+  if (!raw) return "";
+  return raw
+    .replace(/\bGEN[EÉ]RICO\s*·?\s*/gi, "")
+    .replace(/\s+·\s+$/g, "")
+    .trim();
+}
+
 export function ProductListRow({ group: g, onCompare }: ProductCardProps) {
   const it = g.primary;
   const best = g.offers[0];
   const storeNames = Array.from(new Set(g.offers.map((o) => o.store)));
-  const specLine = getSpecSummaryLine(it.specs);
+  const specLine = cleanSpecsText(getSpecSummaryLine(it.specs));
   const disc = discountPct(best.list_price, best.price);
+  const tierMeta = tierDisplay(g.bestTier, g.bestScore);
 
   return (
-    <div className="flex flex-col justify-between gap-4 px-4 py-3.5 transition hover:bg-gray-50/80 sm:flex-row sm:items-center">
-      <div className="flex min-w-0 flex-1 items-start gap-3.5">
-        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-md border border-gray-200 bg-white p-1">
+    <div className="group flex flex-col justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 shadow-card transition-all hover:border-border-strong hover:shadow-card-hover sm:flex-row sm:items-center">
+      <div className="flex min-w-0 flex-1 items-center gap-3.5">
+        <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-surface-subtle p-1.5">
           {it.image ? (
             <img
               src={it.image}
               alt={it.name}
-              className="max-h-full max-w-full object-contain"
+              className="max-h-full max-w-full object-contain mix-blend-multiply"
               loading="lazy"
             />
           ) : (
-            <Cpu className="h-5 w-5 text-gray-300" />
+            <Cpu className="h-5 w-5 text-ink-muted" />
           )}
         </div>
 
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                storeNames.length > 1
-                  ? "border-teal-200 bg-teal-50 text-teal-800"
-                  : storeTagClass(storeNames[0])
-              }`}
-            >
-              {storeNames.length > 1
-                ? `${storeNames.length} tiendas (${storeNames.join(", ")})`
-                : storeNames[0]}
-            </span>
-            <span
-              className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
-                TIER_STYLE[g.bestTier]
-              }`}
-            >
-              {TIER_LABEL[g.bestTier]} {g.bestScore}%
-            </span>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <StoreBadge bestStore={best.store} stores={storeNames} variant="inline" />
+            <span className={tierMeta.cls}>{tierMeta.label}</span>
+            {disc && (
+              <>
+                <span className="text-border-strong">·</span>
+                <span className="rounded bg-discount-bg px-1.5 py-0.5 text-[10px] font-bold text-discount tabular-nums">
+                  -{disc}%
+                </span>
+              </>
+            )}
           </div>
 
-          <h3 className="mt-0.5 line-clamp-1 text-sm font-medium text-gray-900">{it.name}</h3>
+          <button
+            type="button"
+            onClick={() => onCompare(g.key)}
+            className="mt-0.5 line-clamp-1 text-left text-sm font-semibold text-ink transition-colors group-hover:text-brand"
+          >
+            {it.name}
+          </button>
 
-          <p className="mt-0.5 truncate font-mono text-[11px] text-gray-500">
-            {specLine || "Sin ficha técnica detallada"}
+          <p className="mt-0.5 truncate text-xs text-ink-secondary">
+            {specLine || cleanKicker(it)}
           </p>
         </div>
       </div>
 
       <div className="flex shrink-0 items-center justify-between gap-4 sm:justify-end">
-        <div className="text-right">
-          {best.card_price && (
-            <div className="flex items-center justify-end gap-1.5">
-              <span className="rounded bg-rose-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700">
-                {best.card_name || "Tarjeta"}
-              </span>
-              <span className="font-mono text-sm font-bold text-rose-700 tabular-nums">
-                {formatPrice(best.currency, best.card_price)}
-              </span>
-            </div>
-          )}
-          <div className="flex items-center justify-end gap-1.5">
-            {disc && (
-              <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
-                -{disc}%
-              </span>
-            )}
-            <span className="font-mono text-base font-semibold text-teal-800 tabular-nums">
-              {g.offers.length > 1 && g.bestPrice < g.maxPrice ? "Desde " : ""}
-              {formatPrice(best.currency, g.bestPrice)}
-            </span>
-          </div>
-          {best.list_price && (
-            <div className="font-mono text-[11px] text-gray-400 line-through tabular-nums">
-              Antes {formatPrice(best.currency, best.list_price)}
-            </div>
-          )}
-          {g.offers.length > 1 && (
-            <div className="font-mono text-[10px] text-emerald-700">mejor en {best.store}</div>
-          )}
-        </div>
+        <PriceDisplay
+          currency={best.currency}
+          price={g.bestPrice}
+          listPrice={best.list_price}
+          cardPrice={best.card_price}
+          cardName={best.card_name}
+          size="sm"
+          align="right"
+        />
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onCompare(g.key)}
-            className="rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
-          >
-            {g.offers.length > 1 ? `Ver precios (${g.offers.length})` : "Ficha"}
-          </button>
+        <div className="flex items-center gap-1.5">
           <Link
             href={`/producto?key=${encodeURIComponent(g.key)}`}
             onClick={() => saveProductGroup(g)}
-            className="inline-flex items-center gap-1 rounded-md bg-teal-700 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-teal-800"
+            className={`inline-flex h-8 items-center rounded-lg px-3 text-xs font-semibold whitespace-nowrap transition ${
+              g.offers.length > 1
+                ? "border border-brand-border/70 bg-brand-soft text-brand hover:bg-teal-100/70"
+                : "bg-surface-subtle text-ink hover:bg-surface-hover"
+            }`}
           >
-            Abrir
-            <ArrowUpRight className="h-3.5 w-3.5" />
+            {g.offers.length > 1 ? `Comparar (${g.offers.length})` : "Ver ficha"}
           </Link>
+          <button
+            type="button"
+            onClick={() => onCompare(g.key)}
+            title="Vista rápida lateral"
+            aria-label={`Vista rápida de ${it.name}`}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle text-ink-secondary transition hover:border-border-strong hover:text-ink"
+          >
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
     </div>
@@ -128,101 +139,95 @@ export function ProductGridCard({ group: g, onCompare }: ProductCardProps) {
   const it = g.primary;
   const best = g.offers[0];
   const storeNames = Array.from(new Set(g.offers.map((o) => o.store)));
-  const summaryLine = getSpecSummaryLine(it.specs);
+  const summaryLine = cleanSpecsText(getSpecSummaryLine(it.specs));
   const disc = discountPct(best.list_price, best.price);
+  const tierMeta = tierDisplay(g.bestTier, g.bestScore);
+  const kicker = cleanKicker(it);
 
   return (
-    <article className="flex flex-col justify-between rounded-lg border border-gray-200 bg-white p-4 transition hover:border-teal-400">
-      <div>
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className={`truncate rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${
-              storeNames.length > 1
-                ? "border-teal-200 bg-teal-50 text-teal-800"
-                : storeTagClass(storeNames[0])
-            }`}
-          >
-            {storeNames.length > 1 ? `${storeNames.length} tiendas` : storeNames[0]}
-          </span>
-          <span
-            className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
-              TIER_STYLE[g.bestTier]
-            }`}
-          >
-            {TIER_LABEL[g.bestTier]} {g.bestScore}%
-          </span>
-        </div>
-
-        <div className="my-3 flex h-32 items-center justify-center rounded-md border border-gray-100 bg-white p-2">
-          {it.image ? (
-            <img
-              src={it.image}
-              alt={it.name}
-              className="max-h-full max-w-full object-contain"
-              loading="lazy"
-            />
-          ) : (
-            <Cpu className="h-8 w-8 text-gray-300" />
-          )}
-        </div>
-
-        <h3 className="line-clamp-2 min-h-[2.5rem] text-sm font-medium text-gray-900">{it.name}</h3>
-
-        <div className="mt-2 space-y-1">
-          {best.card_price && (
-            <div className="flex items-center gap-1.5">
-              <span className="rounded bg-rose-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700">
-                {best.card_name || "Tarjeta"}
-              </span>
-              <span className="font-mono text-sm font-bold text-rose-700 tabular-nums">
-                {formatPrice(best.currency, best.card_price)}
-              </span>
-            </div>
-          )}
-          <div className="flex flex-wrap items-baseline gap-2">
-            <span className="font-mono text-lg font-semibold text-teal-800 tabular-nums">
-              {g.offers.length > 1 && g.bestPrice < g.maxPrice ? "Desde " : ""}
-              {formatPrice(best.currency, g.bestPrice)}
-            </span>
-            {disc && (
-              <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
-                -{disc}%
-              </span>
-            )}
-            {g.offers.length > 1 && (
-              <span className="font-mono text-[11px] font-medium text-emerald-700">
-                en {best.store}
-              </span>
-            )}
-          </div>
-          {best.list_price && (
-            <div className="font-mono text-[11px] text-gray-400 line-through tabular-nums">
-              Antes {formatPrice(best.currency, best.list_price)}
-            </div>
-          )}
-        </div>
-
-        {summaryLine && (
-          <p className="mt-2 line-clamp-2 font-mono text-[11px] text-gray-500">{summaryLine}</p>
+    <article className="group flex flex-col rounded-xl border border-border-subtle bg-surface p-3 shadow-card transition-all duration-150 hover:border-border-strong hover:shadow-card-hover">
+      {/* Bloque 1: Escenario de imagen sin card dentro de card */}
+      <button
+        type="button"
+        onClick={() => onCompare(g.key)}
+        className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[8px] bg-surface-subtle p-3 text-left"
+      >
+        {it.image ? (
+          <img
+            src={it.image}
+            alt={it.name}
+            className="max-h-full max-w-full object-contain mix-blend-multiply transition-transform duration-200 group-hover:scale-[1.03]"
+            loading="lazy"
+          />
+        ) : (
+          <Cpu className="h-8 w-8 text-ink-muted" />
         )}
+
+        <div className="absolute top-2 left-2">
+          <StoreBadge bestStore={best.store} stores={storeNames} variant="overlay" />
+        </div>
+
+        {disc && (
+          <span className="absolute top-2 right-2 rounded-md bg-discount px-1.5 py-0.5 text-[11px] font-bold text-white tabular-nums">
+            -{disc}%
+          </span>
+        )}
+      </button>
+
+      {/* Bloque 2: Metadato discreto + Título + Specs */}
+      <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px]">
+        <span className="truncate font-medium text-ink-muted">{kicker}</span>
+        <span className={`shrink-0 ${tierMeta.cls}`}>{tierMeta.label}</span>
       </div>
 
-      <div className="mt-4 flex items-center justify-between gap-2 border-t border-gray-100 pt-3">
-        <button
-          type="button"
-          onClick={() => onCompare(g.key)}
-          className="text-xs font-medium text-teal-800 underline decoration-teal-200 underline-offset-4 hover:decoration-teal-800"
-        >
-          {g.offers.length > 1 ? `Comparar ${g.offers.length} tiendas` : "Ver ficha técnica"}
-        </button>
+      <button
+        type="button"
+        onClick={() => onCompare(g.key)}
+        className="mt-1 line-clamp-2 min-h-[2.3rem] text-left text-[13.5px] leading-[1.35] font-semibold text-ink transition-colors group-hover:text-brand"
+      >
+        {it.name}
+      </button>
+
+      <p className="mt-1 line-clamp-1 min-h-[1rem] text-xs text-ink-secondary">
+        {summaryLine || " "}
+      </p>
+
+      {/* Bloque 3: Precio tabular */}
+      <div className="mt-auto pt-3">
+        <PriceDisplay
+          currency={best.currency}
+          price={g.bestPrice}
+          listPrice={best.list_price}
+          cardPrice={best.card_price}
+          cardName={best.card_name}
+          size="md"
+          reserveSecondarySpace
+        />
+      </div>
+
+      {/* Bloque 4: Footer silencioso */}
+      <div className="mt-3 flex items-center gap-2 border-t border-border-subtle pt-2.5">
         <Link
           href={`/producto?key=${encodeURIComponent(g.key)}`}
           onClick={() => saveProductGroup(g)}
-          className="inline-flex items-center gap-1 rounded-md bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800"
+          className={`flex h-8 flex-1 items-center justify-center rounded-lg px-2.5 text-xs font-semibold whitespace-nowrap transition ${
+            g.offers.length > 1
+              ? "border border-brand-border/70 bg-brand-soft text-brand hover:bg-teal-100/70"
+              : "bg-surface-subtle text-ink hover:bg-surface-hover"
+          }`}
         >
-          Abrir
-          <ArrowUpRight className="h-3.5 w-3.5" />
+          {g.offers.length > 1 ? `Comparar ${g.offers.length} tiendas` : "Ver ficha"}
         </Link>
+
+        <button
+          type="button"
+          onClick={() => onCompare(g.key)}
+          title="Vista rápida lateral"
+          aria-label={`Vista rápida de ${it.name}`}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border-subtle text-ink-secondary transition hover:border-border-strong hover:text-ink"
+        >
+          <ArrowUpRight className="h-3.5 w-3.5" />
+        </button>
       </div>
     </article>
   );

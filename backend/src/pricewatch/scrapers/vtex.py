@@ -204,6 +204,9 @@ def _extract_vtex_raw_specs(p: dict) -> str | None:
     return " | ".join(parts) if parts else None
 
 
+_NON_WEB_CHANNEL_RE = re.compile(r"[?&]sc=(?!1(?:&|$))\d+")
+
+
 def parse_vtex(products: list[dict], base_url: str, cfg: StoreCfg,
                apply_category_filter: bool = True) -> list[Item]:
     items = []
@@ -211,9 +214,20 @@ def parse_vtex(products: list[dict], base_url: str, cfg: StoreCfg,
         price = None
         offer: dict | None = None
         for it in p.get("items", []):
-            for s in it.get("sellers", []):
+            sellers = sorted(
+                it.get("sellers", []),
+                key=lambda s: (0 if s.get("sellerDefault") or s.get("sellerId") == "1" else 1),
+            )
+            for s in sellers:
+                add_link = str(s.get("addToCartLink") or "")
+                if add_link and _NON_WEB_CHANNEL_RE.search(add_link):
+                    continue
                 o = s.get("commertialOffer") or {}
-                if o.get("Price", 0) > 0 and o.get("AvailableQuantity", 1) > 0:
+                if (
+                    o.get("Price", 0) > 0
+                    and o.get("AvailableQuantity", 1) > 0
+                    and o.get("IsAvailable") is not False
+                ):
                     price = float(o["Price"])
                     offer = o
                     break

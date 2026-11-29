@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 
 from ...core.cache import CacheBackend
 from ...core.config import Settings, StoreCfg
@@ -16,6 +17,7 @@ from ...core.storage import Database
 from ...scrapers import AsyncScraper
 from ...services import (
     ParsedQuery,
+    ask_search_assistant,
     build_suggestions,
     organize_specs_ai,
     parse_query_hybrid,
@@ -293,4 +295,24 @@ async def live_search_stream(
         event_gen(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+class SearchChatRequest(BaseModel):
+    question: str = Field(..., min_length=2, max_length=400)
+    query: str = ""
+    products: list[dict] = Field(default_factory=list)
+    history: list[dict[str, str]] = Field(default_factory=list)
+
+
+@router.post("/search/chat")
+async def search_chat(request: Request, body: SearchChatRequest) -> dict:
+    await _check_rate_limit(request)
+    st: Settings = request.app.state.settings
+    return await ask_search_assistant(
+        question=body.question,
+        products=body.products[:25],
+        query=body.query,
+        model=st.model,
+        history=body.history[-4:],
     )

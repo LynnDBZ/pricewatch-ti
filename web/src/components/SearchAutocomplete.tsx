@@ -9,6 +9,8 @@ interface Props {
   category: string;
   onChange: (val: string) => void;
   onSelect: (text: string, categoryId?: string | null) => void;
+  size?: "compact" | "hero";
+  placeholder?: string;
 }
 
 function HighlightedSuggestion({ text, query }: { text: string; query: string }) {
@@ -19,7 +21,7 @@ function HighlightedSuggestion({ text, query }: { text: string; query: string })
     .filter((t) => t.length >= 2);
 
   if (queryTokens.length === 0) {
-    return <span className="font-semibold text-gray-900">{text}</span>;
+    return <span className="font-semibold text-ink">{text}</span>;
   }
 
   const parts = text.split(/(\s+)/);
@@ -32,7 +34,7 @@ function HighlightedSuggestion({ text, query }: { text: string; query: string })
         return (
           <span
             key={idx}
-            className={matchesQuery ? "font-normal text-gray-500" : "font-semibold text-gray-900"}
+            className={matchesQuery ? "font-normal text-ink-secondary" : "font-semibold text-ink"}
           >
             {part}
           </span>
@@ -42,7 +44,14 @@ function HighlightedSuggestion({ text, query }: { text: string; query: string })
   );
 }
 
-export function SearchAutocomplete({ value, category, onChange, onSelect }: Props) {
+export function SearchAutocomplete({
+  value,
+  category,
+  onChange,
+  onSelect,
+  size = "compact",
+  placeholder = "Busca un producto, modelo o especificación...",
+}: Props) {
   const [items, setItems] = useState<SuggestItem[]>([]);
   const [open, setOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(-1);
@@ -114,9 +123,18 @@ export function SearchAutocomplete({ value, category, onChange, onSelect }: Prop
     }
   };
 
+  const inputCls =
+    size === "hero"
+      ? "h-12 rounded-xl border-border-strong bg-surface pr-9 pl-10 text-sm shadow-card"
+      : "h-9 rounded-lg border-border-subtle bg-surface-subtle pr-8 pl-9 text-xs";
+
   return (
     <div ref={containerRef} className="relative flex-1">
-      <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-gray-400" />
+      <Search
+        className={`pointer-events-none absolute top-1/2 -translate-y-1/2 text-ink-muted ${
+          size === "hero" ? "left-3.5 h-4 w-4" : "left-3 h-3.5 w-3.5"
+        }`}
+      />
       <input
         type="text"
         value={value}
@@ -126,9 +144,9 @@ export function SearchAutocomplete({ value, category, onChange, onSelect }: Prop
           setOpen(true);
         }}
         onKeyDown={handleKeyDown}
-        placeholder="Busca un producto, modelo o especificación..."
+        placeholder={placeholder}
         autoComplete="off"
-        className="h-11 w-full rounded-lg border border-gray-300 bg-gray-50/60 pr-9 pl-10 text-sm text-gray-900 placeholder:text-gray-400 focus:border-teal-700 focus:bg-white focus:ring-2 focus:ring-teal-100 focus:outline-none"
+        className={`w-full border text-ink placeholder:text-ink-muted transition focus:border-brand focus:bg-surface focus:ring-2 focus:ring-brand/15 focus:outline-none ${inputCls}`}
       />
 
       {value && (
@@ -140,15 +158,21 @@ export function SearchAutocomplete({ value, category, onChange, onSelect }: Prop
             setOpen(false);
           }}
           aria-label="Limpiar búsqueda"
-          className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+          className="absolute top-1/2 right-2 -translate-y-1/2 rounded-md p-1 text-ink-muted transition hover:bg-surface-hover hover:text-ink"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       )}
 
       {open && items.length > 0 && (
-        <div className="absolute right-0 left-0 z-40 mt-1.5 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-lg">
-          <ul role="listbox" className="max-h-80 divide-y divide-gray-100 overflow-y-auto py-1">
+        <div
+          style={{ boxShadow: "var(--shadow-popover)" }}
+          className="absolute right-0 left-0 z-40 mt-1.5 overflow-hidden rounded-xl border border-border-subtle bg-surface"
+        >
+          <ul
+            role="listbox"
+            className="max-h-80 divide-y divide-border-subtle/70 overflow-y-auto pw-scroll py-1"
+          >
             {items.map((item, idx) => {
               const isActive = idx === activeIdx;
               return (
@@ -160,8 +184,8 @@ export function SearchAutocomplete({ value, category, onChange, onSelect }: Prop
                       handlePick(item);
                     }}
                     onMouseEnter={() => setActiveIdx(idx)}
-                    className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-sm transition ${
-                      isActive ? "bg-teal-50/80" : "hover:bg-gray-50"
+                    className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-xs transition sm:text-sm ${
+                      isActive ? "bg-brand-soft" : "hover:bg-surface-subtle"
                     }`}
                   >
                     <div className="min-w-0 flex-1 truncate">

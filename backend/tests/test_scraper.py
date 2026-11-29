@@ -188,3 +188,49 @@ def test_vtex_extracts_list_price_and_card_teaser():
     assert items[0].list_price == 6099.0
     assert items[0].card_price == 4599.0
     assert items[0].card_name == "Tarjeta Oh!"
+
+
+def test_vtex_skips_non_public_sales_channel_and_unavailable_sellers():
+    sample = [
+        {
+            "productName": "TABLET SAMSUNG GALAXY TAB S9 PROMART SC2",
+            "link": "/tablet-samsung-tab-s9-sc2/p",
+            "categories": ["/Tecnologia/Tablets/"],
+            "items": [{
+                "images": [{"imageUrl": "https://img.test/s9.jpg"}],
+                "sellers": [
+                    {
+                        "sellerId": "COMPRAFACILUSA",
+                        "sellerName": "COMPRAFACIL USA",
+                        "addToCartLink": "https://www.promart.pe/checkout/cart/add?sku=1&seller=COMPRAFACILUSA&sc=2",
+                        "commertialOffer": {"Price": 4479.0, "AvailableQuantity": 20, "IsAvailable": True},
+                    },
+                    {
+                        "sellerId": "1",
+                        "sellerName": "Promart",
+                        "addToCartLink": "https://www.promart.pe/checkout/cart/add?sku=1&seller=1&sc=1",
+                        "commertialOffer": {"Price": 0.0, "AvailableQuantity": 0, "IsAvailable": False},
+                    },
+                ],
+            }],
+        },
+        {
+            "productName": "TABLET SAMSUNG GALAXY TAB S9 OECHSLE SC1",
+            "link": "/tablet-samsung-tab-s9-sc1/p",
+            "categories": ["/Tecnologia/Tablets/"],
+            "items": [{
+                "images": [{"imageUrl": "https://img.test/s9-ok.jpg"}],
+                "sellers": [
+                    {
+                        "sellerId": "COMPRAFACILUSA",
+                        "sellerName": "COMPRAFACIL USA",
+                        "addToCartLink": "https://www.oechsle.pe/checkout/cart/add?sku=2&seller=COMPRAFACILUSA&sc=1",
+                        "commertialOffer": {"Price": 4479.0, "AvailableQuantity": 20, "IsAvailable": True},
+                    },
+                ],
+            }],
+        },
+    ]
+    cfg = _cfg("Oechsle", "vtex_api", "https://www.oechsle.pe/x")
+    items = parse_vtex(sample, "https://www.oechsle.pe", cfg, apply_category_filter=False)
+    assert [it.name for it in items] == ["TABLET SAMSUNG GALAXY TAB S9 OECHSLE SC1"]

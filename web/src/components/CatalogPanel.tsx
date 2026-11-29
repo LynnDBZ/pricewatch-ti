@@ -41,23 +41,28 @@ export function CatalogPanel() {
     };
   }, [query, store]);
 
+  const modalHi =
+    selected && selected.series.length > 0
+      ? Math.max(...selected.series.map((p) => p.price))
+      : selected?.latest_price || 0;
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-lg border border-gray-200 bg-white p-4 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-gray-400" />
+    <div className="space-y-3.5">
+      <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-border-subtle bg-surface p-3 shadow-card">
+        <div className="relative min-w-[240px] flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filtrar historial guardado en BD (ej. Samsung, Lenovo, Televisor)..."
-            className="w-full rounded-lg border border-gray-200 bg-gray-50 py-2 pr-3 pl-9 text-sm text-gray-900 focus:border-teal-700 focus:bg-white focus:outline-none"
+            placeholder="Filtrar historial guardado (ej. Samsung, Lenovo, Televisor)..."
+            className="h-9 w-full rounded-lg border border-border-subtle bg-surface-subtle pr-3 pl-9 text-xs text-ink placeholder:text-ink-muted focus:border-brand focus:bg-surface focus:ring-2 focus:ring-brand/15 focus:outline-none"
           />
         </div>
         <select
           value={store}
           onChange={(e) => setStore(e.target.value)}
-          className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700 focus:border-teal-700 focus:outline-none"
+          className="h-9 rounded-lg border border-border-subtle bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-none"
         >
           <option value="">Todas las tiendas</option>
           {stores.map((s) => (
@@ -66,75 +71,81 @@ export function CatalogPanel() {
             </option>
           ))}
         </select>
+        <span className="ml-auto text-xs text-ink-secondary tabular-nums">
+          <strong className="font-semibold text-ink">{items.length}</strong> registros
+        </span>
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-gray-200 bg-gray-50 text-xs font-semibold text-gray-600 uppercase">
+      <div className="overflow-hidden rounded-xl border border-border-subtle bg-surface shadow-card">
+        <div className="max-h-[70vh] overflow-auto pw-scroll">
+          <table className="w-full text-left text-xs sm:text-sm">
+            <thead className="sticky top-0 z-10 border-b border-border-subtle bg-surface-subtle/95 text-[11px] font-semibold tracking-wider text-ink-secondary uppercase backdrop-blur-xs">
               <tr>
-                <th className="px-4 py-3">Producto</th>
-                <th className="px-4 py-3">Tienda</th>
-                <th className="px-4 py-3 text-right">Precio actual</th>
-                <th className="px-4 py-3 text-right">Mínimo</th>
-                <th className="px-4 py-3 text-right">Variación</th>
-                <th className="px-4 py-3">Evolución</th>
-                <th className="px-4 py-3 text-right">Acción</th>
+                <th className="px-3.5 py-2.5">Producto</th>
+                <th className="px-3.5 py-2.5">Tienda</th>
+                <th className="px-3.5 py-2.5 text-right">Precio actual</th>
+                <th className="px-3.5 py-2.5 text-right">Mínimo</th>
+                <th className="px-3.5 py-2.5 text-right">Variación</th>
+                <th className="px-3.5 py-2.5">Evolución</th>
+                <th className="px-3.5 py-2.5 text-right">Acción</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-gray-100">
+            <tbody className="divide-y divide-border-subtle">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+                  <td colSpan={7} className="px-4 py-8 text-center text-ink-secondary">
                     Consultando historial...
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+                  <td colSpan={7} className="px-4 py-8 text-center text-ink-secondary">
                     No hay productos guardados que coincidan. Realiza búsquedas arriba o ejecuta{" "}
-                    <code className="rounded bg-gray-100 px-1.5 py-0.5">python run.py --scrape</code>.
+                    <code className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-xs">
+                      python run.py --scrape
+                    </code>
+                    .
                   </td>
                 </tr>
               ) : (
                 items.map((it) => (
-                  <tr key={it.id} className="hover:bg-gray-50/70">
-                    <td className="max-w-xs px-4 py-3 font-medium text-gray-900">
+                  <tr key={it.id} className="transition-colors hover:bg-surface-subtle/60">
+                    <td className="max-w-xs px-3.5 py-2.5 font-medium text-ink">
                       <a
                         href={it.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="line-clamp-2 hover:text-teal-700"
+                        className="line-clamp-2 transition-colors hover:text-brand"
                       >
                         {it.name}
                       </a>
                     </td>
-                    <td className="px-4 py-3 text-gray-600">{it.store}</td>
-                    <td className="px-4 py-3 text-right font-mono font-semibold text-teal-800 tabular-nums">
+                    <td className="px-3.5 py-2.5 text-ink-secondary">{it.store}</td>
+                    <td className="px-3.5 py-2.5 text-right font-semibold text-ink tabular-nums">
                       {formatPrice(it.currency, it.latest_price)}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-emerald-700 tabular-nums">
+                    <td className="px-3.5 py-2.5 text-right font-semibold text-discount tabular-nums">
                       {formatPrice(it.currency, it.min_price)}
                     </td>
                     <td
-                      className={`px-4 py-3 text-right font-mono font-semibold tabular-nums ${
+                      className={`px-3.5 py-2.5 text-right font-semibold tabular-nums ${
                         it.change_pct < 0
-                          ? "text-emerald-600"
+                          ? "text-discount"
                           : it.change_pct > 0
-                            ? "text-rose-600"
-                            : "text-gray-400"
+                            ? "text-card-deal"
+                            : "text-ink-muted"
                       }`}
                     >
                       {it.change_pct > 0 ? `+${it.change_pct}%` : `${it.change_pct}%`}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3.5 py-2.5">
                       <PriceChart series={it.series} currency={it.currency} compact />
                     </td>
-                    <td className="px-4 py-3 text-right">
+                    <td className="px-3.5 py-2.5 text-right">
                       <button
                         type="button"
                         onClick={() => setSelected(it)}
-                        className="inline-flex items-center gap-1 rounded-md border border-gray-200 px-2.5 py-1 text-xs font-medium text-gray-700 hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 text-xs font-semibold text-ink transition hover:border-border-strong hover:bg-surface-subtle"
                       >
                         <LineChart className="h-3.5 w-3.5" />
                         Historial
@@ -149,40 +160,61 @@ export function CatalogPanel() {
       </div>
 
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/40 p-4">
-          <div className="w-full max-w-2xl rounded-xl border border-gray-200 bg-white p-6 shadow-xl">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4 backdrop-blur-[2px]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelected(null);
+          }}
+        >
+          <div className="w-full max-w-2xl rounded-2xl border border-border-subtle bg-surface p-6 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <span className="rounded bg-gray-100 px-2 py-0.5 font-mono text-xs font-semibold text-gray-700">
-                  {selected.store}
-                </span>
-                <h3 className="mt-2 text-base font-bold text-gray-900">{selected.name}</h3>
+                <span className="text-xs font-semibold text-brand">{selected.store}</span>
+                <h3 className="mt-1 text-base font-bold text-ink">{selected.name}</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setSelected(null)}
-                className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+                aria-label="Cerrar gráfico"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted transition hover:bg-surface-subtle hover:text-ink"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="mt-5">
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              <div className="rounded-xl border border-border-subtle bg-surface-subtle/50 p-3">
+                <div className="text-[11px] font-medium text-ink-secondary">Mínimo histórico</div>
+                <div className="mt-0.5 text-base font-bold text-discount tabular-nums">
+                  {formatPrice(selected.currency, selected.min_price)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-border-subtle bg-surface-subtle/50 p-3">
+                <div className="text-[11px] font-medium text-ink-secondary">
+                  Actual ({selected.latest_day})
+                </div>
+                <div className="mt-0.5 text-base font-bold text-ink tabular-nums">
+                  {formatPrice(selected.currency, selected.latest_price)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-border-subtle bg-surface-subtle/50 p-3">
+                <div className="text-[11px] font-medium text-ink-secondary">Máximo</div>
+                <div className="mt-0.5 text-base font-bold text-ink tabular-nums">
+                  {formatPrice(selected.currency, modalHi)}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4">
               <PriceChart series={selected.series} currency={selected.currency} />
             </div>
 
-            <div className="mt-5 flex items-center justify-between border-t border-gray-100 pt-4">
-              <span className="text-sm text-gray-600">
-                Último registro ({selected.latest_day}):{" "}
-                <strong className="font-mono text-teal-800">
-                  {formatPrice(selected.currency, selected.latest_price)}
-                </strong>
-              </span>
+            <div className="mt-5 flex items-center justify-end border-t border-border-subtle pt-4">
               <a
                 href={selected.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-4 text-xs font-semibold text-white transition hover:bg-brand-hover"
               >
                 Ir al producto
                 <ExternalLink className="h-3.5 w-3.5" />

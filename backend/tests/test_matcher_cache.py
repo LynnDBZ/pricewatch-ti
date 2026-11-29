@@ -131,3 +131,69 @@ async def test_parse_query_hybrid_refines_natural_language_with_cache(monkeypatc
     assert any("no frost" in s.label.lower() for s in pq1.specs)
     assert pq2.core_query == pq1.core_query
     await cache.close()
+
+
+def test_rank_laptop_demotes_accessories_toys_and_price_outliers() -> None:
+    pq = parse_query("laptop", category="tecnologia")
+    items = [
+        Item(
+            "Wong",
+            "Soporte Plegable Kuzler de Laptop",
+            "https://t.test/soporte",
+            29.0,
+            "PEN",
+            raw_specs="Kuzler · Accesorios de Computadores",
+        ),
+        Item(
+            "Wong",
+            'Fiddler Cooler para Laptop 15"',
+            "https://t.test/cooler",
+            49.9,
+            "PEN",
+        ),
+        Item(
+            "Wong",
+            "Primer Laptop Aprendizaje Fisher-Price",
+            "https://t.test/juguete",
+            80.9,
+            "PEN",
+            raw_specs="Fisher Price · Juguetes de Aprendizaje",
+        ),
+        Item(
+            "PlazaVea",
+            "Laptop Lenovo ThinkPad T14 Ryzen 7 Pro 16GB RAM 512GB SSD",
+            "https://t.test/lenovo",
+            1848.8,
+            "PEN",
+        ),
+        Item(
+            "Promart",
+            "Reacondicionado Laptop HP ProBook 440 G9 Core i7 12va 16GB RAM 512GB SSD",
+            "https://t.test/hp",
+            2064.0,
+            "PEN",
+        ),
+        Item(
+            "Oechsle",
+            "Accesorio Generico para Laptop Modelo X",
+            "https://t.test/prep",
+            60.0,
+            "PEN",
+        ),
+    ]
+    ranked = rank_items(items, pq)
+    exact_urls = {m.item.url for m in ranked if m.match_tier == "exact"}
+    assert exact_urls == {"https://t.test/lenovo", "https://t.test/hp"}
+    assert ranked[0].item.url in exact_urls
+    for m in ranked:
+        if m.item.url in {"https://t.test/juguete", "https://t.test/prep"}:
+            assert m.match_tier == "related"
+
+
+def test_explicit_accessory_query_allows_accessories() -> None:
+    pq = parse_query("soporte laptop")
+    assert pq.allow_accessories is True
+    items = [Item("Wong", "Soporte Plegable Kuzler de Laptop", "https://t.test/sop", 29.0, "PEN")]
+    ranked = rank_items(items, pq)
+    assert len(ranked) == 1
+    assert ranked[0].match_tier == "exact"

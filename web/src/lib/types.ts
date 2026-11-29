@@ -165,6 +165,50 @@ export interface SuggestItem {
   source: "local" | "google";
 }
 
+export interface ChatCardItem {
+  idx: number;
+  key: string;
+  name: string;
+  store: string;
+  url: string;
+  image: string | null;
+  price: number;
+  list_price?: number | null;
+  card_price?: number | null;
+  card_name?: string | null;
+  currency: string;
+  badge: string;
+  reason: string;
+}
+
+export interface ChatBar {
+  label: string;
+  price: number;
+  card_price?: number | null;
+  card_name?: string | null;
+  currency: string;
+}
+
+export interface ChatDiagramBranch {
+  criteria: string;
+  choice: string;
+  detail: string;
+  url?: string | null;
+  key?: string | null;
+}
+
+export type ChatBlock =
+  | { type: "cards"; title: string; items: ChatCardItem[] }
+  | { type: "chart"; title: string; bars: ChatBar[] }
+  | { type: "diagram"; title: string; root: string; branches: ChatDiagramBranch[] }
+  | { type: "table"; title: string; headers: string[]; rows: string[][] };
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  text: string;
+  blocks?: ChatBlock[];
+}
+
 export const RETAIL_CATEGORIES = [
   { id: "all", label: "Todas", defaultQuery: "" },
   { id: "tecnologia", label: "Tecnología y Cómputo", defaultQuery: "laptop" },

@@ -1,4 +1,5 @@
 from .analyzer import analyze
+from .chat import ask_search_assistant
 from .matcher import (
     MatchedItem,
     ParsedQuery,
@@ -18,6 +19,7 @@ __all__ = [
     "ProductSpecs",
     "Report",
     "analyze",
+    "ask_search_assistant",
     "build_suggestions",
     "email_configured",
     "export_csv",

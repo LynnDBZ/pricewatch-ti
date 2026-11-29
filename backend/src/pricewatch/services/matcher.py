@@ -26,10 +26,36 @@ log = logging.getLogger(__name__)
 
 ACCESSORY_WORDS = {
     "mochila", "funda", "maletin", "cargador", "cable", "adaptador", "soporte",
-    "base", "cooler", "estuche", "protector", "mica", "case", "carcasa",
-    "teclado", "mouse", "audifono", "audifonos", "auricular", "auriculares",
-    "parlante", "bateria", "skin", "monitor", "motherboard", "silla",
+    "base", "cooler", "enfriador", "ventilador", "estuche", "protector", "mica",
+    "vidrio", "rack", "brazo", "hub", "dock", "pad", "limpiador", "repuesto",
+    "case", "carcasa", "sleeve", "mesa", "teclado", "mouse", "audifono",
+    "audifonos", "auricular", "auriculares", "parlante", "bateria", "skin",
+    "monitor", "motherboard", "silla",
 }
+
+TOY_WORDS = {
+    "juguete", "juguetes", "aprendizaje", "didactico", "didactica", "infantil",
+    "bebe", "fisher-price", "fisher", "vtech", "peluche", "muneco", "muneca",
+    "musical",
+}
+
+KNOWN_BRANDS = {
+    "lenovo", "hp", "asus", "acer", "dell", "msi", "apple", "huawei", "samsung",
+    "xiaomi", "redmi", "poco", "motorola", "honor", "lg", "sony", "panasonic",
+    "hisense", "tcl", "philips", "bosch", "electrolux", "mabe", "whirlpool",
+    "nintendo", "playstation", "xbox", "logitech", "razer", "hyperx",
+}
+
+TECH_SPEC_SIGNAL_RE = re.compile(
+    r"\b(?:core\s*i[3579]|core\s*ultra|ryzen\s*[3579]|celeron|athlon|pentium|"
+    r"snapdragon|dimensity|helio|exynos|m[1-4](?:\s*(?:pro|max|ultra))?|"
+    r"\d+\s*gb\s*(?:ram|ddr\d?|ssd|rom)|ssd|nvme|rtx\s*\d+|gtx\s*\d+|"
+    r"windows\s*1[01]|macos|fhd|qhd|4k|uhd|oled|qled|amoled|120hz|144hz|165hz)\b"
+)
+
+STORE_ACCESSORY_CAT_RE = re.compile(r"\b(?:accesorios?|juguetes?|infantil(?:es)?|mochilas?|bolsos?)\b")
+
+CHEAP_INTENT_WORDS = {"barato", "barata", "economico", "economica", "usado", "usada", "economicos"}
 
 FILLER_WORDS = {
     "de", "para", "con", "en", "y", "el", "la", "los", "las", "un", "una",
@@ -102,6 +128,8 @@ class ParsedQuery:
     core_tokens: tuple[str, ...]
     specs: tuple[SpecRequirement, ...] = field(default_factory=tuple)
     allow_accessories: bool = False
+    allow_toys: bool = False
+    allow_cheap: bool = False
     target_category: str = "producto"
 
 
@@ -164,10 +192,12 @@ def parse_query(raw: str, category: str | None = None) -> ParsedQuery:
     tokens = norm.split()
     detected = detect_category(raw)
     target_category = category if (category and category != "all") else detected
+    explicit_accessory = any(t in ACCESSORY_WORDS for t in tokens)
+    allow_toys = any(t in TOY_WORDS for t in tokens)
+    allow_cheap = any(t in CHEAP_INTENT_WORDS for t in tokens)
     allow_accessories = (
         target_category in ("accesorio", "auriculares", "monitor", "motherboard", "gpu")
-        or target_category in RETAIL_DEPARTMENTS
-        or (any(t in ACCESSORY_WORDS for t in tokens) and target_category not in ("laptop", "celular"))
+        or explicit_accessory
     )
 
     stripped: list[str] = []
@@ -203,8 +233,39 @@ def parse_query(raw: str, category: str | None = None) -> ParsedQuery:
         core_tokens=tuple(core_list),
         specs=tuple(specs),
         allow_accessories=allow_accessories,
+        allow_toys=allow_toys,
+        allow_cheap=allow_cheap,
         target_category=target_category,
     )
+
+
+def _has_prepositional_core_noun(title_norm: str, core_tokens: tuple[str, ...]) -> bool:
+    """Detecta si el sustantivo núcleo aparece solo tras 'para'/'de'/'compatible con' (ej. soporte de laptop)."""
+    nouns = [t for t in core_tokens if t in CATEGORY_WORDS]
+    if not nouns:
+        return False
+    first_three = set(title_norm.split()[:3])
+    for noun in nouns:
+        prep_pat = re.compile(
+            r"\b(?:para|de|p/|compatible\s+con|apto\s+para)\s+(?:tu\s+|la\s+|el\s+|un\s+|una\s+)?"
+            + re.escape(noun)
+            + r"s?\b"
+        )
+        if not prep_pat.search(title_norm):
+            continue
+        # Si el sustantivo aparece al inicio sin preposición (ej. "Laptop Lenovo de 15"), es producto real
+        if noun in first_three or f"{noun}s" in first_three:
+            continue
+        stripped_prep = prep_pat.sub(" ", title_norm)
+        if not _contains_alias(stripped_prep, noun):
+            return True
+    return False
+
+
+def _has_tech_specs(specs: ProductSpecs, full_norm: str) -> bool:
+    if specs.cpu or specs.gpu or specs.ram or specs.storage or specs.os:
+        return True
+    return bool(TECH_SPEC_SIGNAL_RE.search(full_norm))
 
 
 def _contains_alias(text: str, alias: str) -> bool:
@@ -255,12 +316,21 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
     spec_ratio = len(matched_specs) / len(parsed.specs) if parsed.specs else 1.0
 
     if parsed.specs:
-        score = round((core_ratio * 55.0) + (fuzzy_ratio * 15.0) + (spec_ratio * 30.0), 1)
+        score = (core_ratio * 55.0) + (fuzzy_ratio * 15.0) + (spec_ratio * 30.0)
     else:
-        score = round((core_ratio * 75.0) + (fuzzy_ratio * 25.0), 1)
+        score = (core_ratio * 75.0) + (fuzzy_ratio * 25.0)
 
     if core_ratio < 0.34 and fuzzy_ratio < 0.55:
         return None
+
+    # Regla 3: señales positivas de producto real (posición de núcleo, specs técnicas, marca)
+    first_three_list = title_norm.split()[:3]
+    if any(_contains_alias(" ".join(first_three_list), t) for t in parsed.core_tokens):
+        score += 18.0
+    if _has_tech_specs(item_specs, full_norm):
+        score += 25.0
+    if title_words & KNOWN_BRANDS or (set(full_norm.split()) & KNOWN_BRANDS):
+        score += 12.0
 
     # Verificar bigramas de modelo cuando hay un número corto de generación (ej. "watch 5", "iphone 15")
     # para no confundir "Watch 6 ... 5 ATM" con "Watch 5".
@@ -278,7 +348,31 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
     if model_bigrams and not has_model_bigram:
         score = min(score, 74.0)
 
-    if core_ratio >= 0.99 and has_model_bigram and (not parsed.specs or (spec_ratio >= 0.8 and len(missing_specs) <= 1)):
+    # Reglas 1 y 2: degradar accesorios/juguetes y frases preposicionales ('para/de laptop') a related
+    is_prep_accessory = not parsed.allow_accessories and _has_prepositional_core_noun(
+        title_norm, parsed.core_tokens
+    )
+    full_words = set(full_norm.split())
+    is_dict_accessory = not parsed.allow_accessories and bool(
+        (full_words & ACCESSORY_WORDS) or STORE_ACCESSORY_CAT_RE.search(full_norm)
+    )
+    is_toy = not parsed.allow_toys and bool(
+        (full_words & TOY_WORDS) or re.search(r"\b(?:juguetes?|infantil(?:es)?)\b", full_norm)
+    )
+
+    forced_related = False
+    if is_prep_accessory:
+        score -= 45.0
+        forced_related = True
+    if is_dict_accessory or is_toy:
+        score -= 50.0
+        forced_related = True
+
+    score = round(max(0.0, min(100.0, score)), 1)
+
+    if forced_related:
+        tier = "related"
+    elif core_ratio >= 0.99 and has_model_bigram and (not parsed.specs or (spec_ratio >= 0.8 and len(missing_specs) <= 1)):
         tier = "exact"
     elif has_model_code and (core_ratio >= 0.66 or fuzzy_ratio >= 0.78) or not model_codes and (core_ratio >= 0.66 or fuzzy_ratio >= 0.78):
         tier = "similar"
@@ -296,14 +390,56 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
 
 
 def rank_items(items: list[Item], parsed: ParsedQuery) -> list[MatchedItem]:
-    """Filtra y ordena productos por relevancia (tier -> score -> menor precio)."""
+    """Filtra y ordena productos por relevancia (tier -> score -> specs -> cobertura -> precio)."""
     tier_rank = {"exact": 0, "similar": 1, "related": 2}
     ranked: list[MatchedItem] = []
     for it in items:
         m = score_item(it, parsed)
         if m is not None:
             ranked.append(m)
-    ranked.sort(key=lambda m: (tier_rank[m.match_tier], -m.score, m.item.price))
+
+    # Regla 4: detector estadístico de outliers de precio (< 15% de la mediana cuando mediana >= S/ 400)
+    prices = sorted(m.item.price for m in ranked if m.item.price > 0)
+    if len(prices) >= 3 and not parsed.allow_accessories and not parsed.allow_toys and not parsed.allow_cheap:
+        median_price = prices[len(prices) // 2]
+        if median_price >= 400.0:
+            cutoff = median_price * 0.15
+            adjusted: list[MatchedItem] = []
+            for m in ranked:
+                if 0 < m.item.price < cutoff:
+                    adjusted.append(
+                        MatchedItem(
+                            item=m.item,
+                            score=round(max(0.0, m.score - 35.0), 1),
+                            match_tier="related",
+                            matched_specs=m.matched_specs,
+                            missing_specs=m.missing_specs,
+                            specs=m.specs,
+                        )
+                    )
+                else:
+                    adjusted.append(m)
+            ranked = adjusted
+
+    # Conteo de tiendas distintas por modelo normalizado/canónico
+    stores_by_model: dict[str, set[str]] = {}
+    for m in ranked:
+        key = m.specs.canonical_model or normalize_text(m.item.name)
+        stores_by_model.setdefault(key, set()).add(m.item.store)
+
+    def _sort_key(m: MatchedItem) -> tuple[int, float, int, int, float]:
+        key = m.specs.canonical_model or normalize_text(m.item.name)
+        has_specs = 1 if (m.specs.cpu or m.specs.gpu or m.specs.ram or m.specs.storage or m.specs.os) else 0
+        store_cnt = len(stores_by_model.get(key, ()))
+        return (
+            tier_rank[m.match_tier],
+            -m.score,
+            -has_specs,
+            -store_cnt,
+            m.item.price,
+        )
+
+    ranked.sort(key=_sort_key)
     return ranked
 
 

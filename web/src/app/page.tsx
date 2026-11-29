@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ArrowRight } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, Store } from "lucide-react";
 import { API_URL, HealthStatus, RETAIL_CATEGORIES } from "@/lib/types";
 import { SearchPanel } from "@/components/SearchPanel";
 import { SearchAutocomplete } from "@/components/SearchAutocomplete";
@@ -13,6 +13,7 @@ type Tab = "search" | "catalog" | "drops";
 export default function HomePage() {
   const [tab, setTab] = useState<Tab>("search");
   const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [healthOpen, setHealthOpen] = useState(false);
   const [searchInput, setSearchInput] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [submittedQuery, setSubmittedQuery] = useState<{
@@ -21,11 +22,23 @@ export default function HomePage() {
     nonce: number;
   } | null>(null);
 
+  const healthRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     fetch(`${API_URL}/health`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => setHealth(d))
       .catch(() => setHealth(null));
+  }, []);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (healthRef.current && !healthRef.current.contains(e.target as Node)) {
+        setHealthOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    return () => document.removeEventListener("mousedown", onOutside);
   }, []);
 
   const triggerSearch = (q: string, cat = selectedCategory) => {
@@ -39,147 +52,183 @@ export default function HomePage() {
     setSubmittedQuery({ text: finalQuery, category: cat, nonce: Date.now() });
   };
 
-  const handleCategorySelect = (catId: string) => {
-    setSelectedCategory(catId);
-    if (searchInput.trim().length >= 2) {
-      triggerSearch(searchInput, catId);
-    } else if (catId !== "all") {
-      const cat = RETAIL_CATEGORIES.find((c) => c.id === catId);
-      if (cat?.defaultQuery) {
-        triggerSearch(cat.defaultQuery, catId);
-      }
-    }
+  const resetToHome = () => {
+    setTab("search");
+    setSubmittedQuery(null);
+    setSearchInput("");
+    setSelectedCategory("all");
   };
 
+  const hasActiveSearch = tab === "search" && submittedQuery !== null;
+
   return (
-    <div className="min-h-screen bg-[#f7f8fa] text-gray-900">
-      {/* Barra superior minimalista de 56px */}
-      <header className="sticky top-0 z-30 border-b border-gray-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6">
-          <div className="flex items-center gap-8">
+    <div className="min-h-screen bg-canvas text-ink">
+      <header className="sticky top-0 z-30 h-14 border-b border-border-subtle bg-surface/95 backdrop-blur-sm">
+        <div className="mx-auto flex h-full max-w-[1680px] items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="flex h-full min-w-0 items-center gap-6">
             <button
               type="button"
-              onClick={() => setTab("search")}
-              className="flex items-center gap-2 text-sm font-semibold tracking-tight text-gray-900"
+              onClick={resetToHome}
+              className="flex shrink-0 items-baseline gap-1 text-[17px] font-bold tracking-tight whitespace-nowrap text-ink"
             >
-              <span className="inline-block h-2.5 w-2.5 rounded-full bg-teal-700" />
               PriceWatch
-              <span className="rounded bg-teal-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-800">
-                PE
-              </span>
+              <span className="align-super text-[10px] font-bold text-brand">PE</span>
             </button>
 
-            <nav className="flex h-14 items-center gap-6">
+            <nav className="hidden h-full items-center gap-1 md:flex">
               {(
                 [
                   ["search", "Consulta"],
                   ["catalog", "Historial"],
                   ["drops", "Bajadas"],
                 ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setTab(id)}
-                  className={`relative flex h-full items-center text-[13px] font-medium transition ${
-                    tab === id ? "text-teal-800" : "text-gray-500 hover:text-gray-900"
-                  }`}
-                >
-                  {label}
-                  {tab === id && (
-                    <span className="absolute right-0 bottom-0 left-0 h-0.5 bg-teal-700" />
-                  )}
-                </button>
-              ))}
+              ).map(([id, label]) => {
+                const active = tab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setTab(id)}
+                    className={`relative flex h-full shrink-0 items-center px-3 text-sm font-medium whitespace-nowrap transition ${
+                      active
+                        ? "text-ink after:absolute after:inset-x-2 after:bottom-0 after:h-[2px] after:rounded-full after:bg-brand"
+                        : "text-ink-secondary hover:text-ink"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </nav>
           </div>
 
-          {health && (
-            <div className="hidden items-center gap-2 sm:flex">
-              <div className="flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 font-mono text-[11px] text-emerald-800">
-                <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-600" />
-                <span>
-                  {health.stores_enabled} tiendas · {health.db_backend}
-                </span>
-              </div>
-              <div
-                title={health.ai_status || ""}
-                className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] ${
-                  health.ai_enabled
-                    ? "border-teal-200 bg-teal-50 text-teal-800"
-                    : "border-amber-200 bg-amber-50 text-amber-800"
-                }`}
-              >
-                <span
-                  className={`inline-block h-1.5 w-1.5 rounded-full ${
-                    health.ai_enabled ? "bg-teal-600" : "bg-amber-500"
-                  }`}
-                />
-                <span>{health.ai_enabled ? "IA activa" : "IA inactiva"}</span>
-              </div>
-            </div>
-          )}
-        </div>
-      </header>
-
-      {/* Área de consulta rápida + categorías */}
-      {tab === "search" && (
-        <section className="border-b border-gray-200 bg-white">
-          <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6">
+          {hasActiveSearch && (
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 triggerSearch(searchInput, "all");
               }}
-              className="flex flex-col gap-2 sm:flex-row"
+              className="hidden max-w-xl flex-1 items-center gap-2 md:flex"
             >
               <SearchAutocomplete
+                size="compact"
                 value={searchInput}
                 category={selectedCategory}
                 onChange={setSearchInput}
-                onSelect={(text) => {
-                  triggerSearch(text, "all");
-                }}
+                onSelect={(text) => triggerSearch(text, "all")}
               />
-
               <button
                 type="submit"
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 text-sm font-medium text-white transition hover:bg-teal-800"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-semibold whitespace-nowrap text-white transition hover:bg-brand-hover"
               >
-                Consultar
-                <ArrowRight className="h-4 w-4" />
+                <span>Consultar</span>
+                <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </form>
+          )}
 
-            {/* Barra de categorías rápidas */}
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-xs text-gray-500">Categorías:</span>
-              {RETAIL_CATEGORIES.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => handleCategorySelect(c.id)}
-                  className={`rounded-md border px-2.5 py-1 text-xs font-medium transition ${
-                    selectedCategory === c.id
-                      ? "border-teal-700 bg-teal-50 text-teal-800"
-                      : "border-gray-200 bg-white text-gray-600 hover:border-gray-400 hover:text-gray-900"
-                  }`}
+          {health && (
+            <div ref={healthRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setHealthOpen((p) => !p)}
+                aria-expanded={healthOpen}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium whitespace-nowrap text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
+              >
+                <Store className="h-3.5 w-3.5 text-ink-muted" />
+                <span>{health.stores_enabled} tiendas</span>
+              </button>
+
+              {healthOpen && (
+                <div
+                  style={{ boxShadow: "var(--shadow-popover)" }}
+                  className="absolute top-full right-0 z-40 mt-2 w-60 rounded-xl border border-border-subtle bg-surface p-3 text-xs"
                 >
-                  {c.label}
-                </button>
-              ))}
+                  <div className="font-semibold text-ink">Estado de cobertura</div>
+                  <dl className="mt-2 space-y-1.5 text-ink-secondary">
+                    <div className="flex justify-between">
+                      <dt>Tiendas activas</dt>
+                      <dd className="font-semibold text-ink tabular-nums">
+                        {health.stores_enabled}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between">
+                      <dt>Asistente IA</dt>
+                      <dd className={health.ai_enabled ? "font-semibold text-brand" : "text-ink-muted"}>
+                        {health.ai_enabled ? "Disponible" : "Inactiva"}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between">
+                      <dt>Estado API</dt>
+                      <dd className="font-semibold text-discount">Operativa</dd>
+                    </div>
+                  </dl>
+                </div>
+              )}
             </div>
-          </div>
-        </section>
-      )}
+          )}
+        </div>
+      </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+      {/* Navegación móvil (no sticky) */}
+      <div className="border-b border-border-subtle bg-surface px-4 py-2 md:hidden">
+        <nav className="flex items-center gap-1">
+          {(
+            [
+              ["search", "Consulta"],
+              ["catalog", "Historial"],
+              ["drops", "Bajadas"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`h-8 flex-1 rounded-lg text-xs font-semibold transition ${
+                tab === id ? "bg-brand-soft text-brand" : "text-ink-secondary hover:bg-surface-subtle"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+
+        {hasActiveSearch && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              triggerSearch(searchInput, "all");
+            }}
+            className="mt-2 flex items-center gap-2"
+          >
+            <SearchAutocomplete
+              size="compact"
+              value={searchInput}
+              category={selectedCategory}
+              onChange={setSearchInput}
+              onSelect={(text) => triggerSearch(text, "all")}
+            />
+            <button
+              type="submit"
+              className="inline-flex h-9 shrink-0 items-center rounded-lg bg-brand px-3 text-xs font-semibold text-white"
+            >
+              Buscar
+            </button>
+          </form>
+        )}
+      </div>
+
+      <main className="mx-auto max-w-[1680px] px-4 py-3 sm:px-6 lg:py-4">
         {tab === "search" && (
           <SearchPanel
             externalQuery={submittedQuery}
+            searchInput={searchInput}
             activeCategory={selectedCategory}
+            onSearchInputChange={setSearchInput}
             onCategoryChange={setSelectedCategory}
+            onTriggerSearch={triggerSearch}
             onQuickQuery={(q) => triggerSearch(q, "all")}
+            onOpenDrops={() => setTab("drops")}
           />
         )}
         {tab === "catalog" && <CatalogPanel />}
