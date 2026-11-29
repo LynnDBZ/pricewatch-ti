@@ -13,7 +13,9 @@ services:
         sync: false
       - key: CORS_ORIGINS
         value: "*"
-      - key: ANTHROPIC_API_KEY
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SERPER_API_KEY
         sync: false
       - key: ADMIN_TOKEN
         generateValue: true

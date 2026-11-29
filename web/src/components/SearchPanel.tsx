@@ -1,15 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  CheckCircle2,
-  ExternalLink,
-  Loader2,
-  Search,
-  Sparkles,
-  Zap,
-  AlertCircle,
-} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowUpRight, Cpu, LayoutGrid, List, X } from "lucide-react";
 import {
   API_URL,
   LiveMatchItem,
@@ -19,30 +11,132 @@ import {
   formatPrice,
 } from "@/lib/types";
 
-const EXAMPLES = [
-  "Laptop ROG Strix G16 U9 16GB RAM 1TB RTX 5070 8GB W11",
-  "MacBook Air M3 16GB",
-  "Audífonos Sony WH-1000XM5",
-  "iPhone 15 128GB",
-];
+interface SearchPanelProps {
+  externalQuery: { text: string; nonce: number } | null;
+  onQuickQuery: (q: string) => void;
+}
 
-const TIER_META: Record<MatchTier, { label: string; cls: string }> = {
-  exact: {
-    label: "Coincidencia exacta",
-    cls: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  },
-  similar: {
-    label: "Variante similar",
-    cls: "bg-amber-50 text-amber-700 border-amber-200",
-  },
-  related: {
-    label: "Relacionado",
-    cls: "bg-slate-100 text-slate-600 border-slate-200",
-  },
+interface ProductGroup {
+  key: string;
+  primary: LiveMatchItem;
+  offers: LiveMatchItem[]; // ordenadas de menor a mayor precio
+  bestPrice: number;
+  maxPrice: number;
+  bestScore: number;
+  bestTier: MatchTier;
+}
+
+const TIER_LABEL: Record<MatchTier, string> = {
+  exact: "Exacta",
+  similar: "Similar",
+  related: "Relacionada",
 };
 
-export function SearchPanel() {
-  const [input, setInput] = useState(EXAMPLES[0]);
+const TIER_STYLE: Record<MatchTier, string> = {
+  exact: "text-emerald-700 bg-emerald-50 border-emerald-200",
+  similar: "text-zinc-700 bg-zinc-100 border-zinc-200",
+  related: "text-zinc-500 bg-white border-zinc-200",
+};
+
+function normToken(s: string | null | undefined): string {
+  if (!s) return "";
+  return s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/(\d+)\s+(gb|tb)\b/g, "$1$2")
+    .replace(/\b(nvidia|geforce|intel|amd|laptop|gamer|notebook|de|ssd|hdd|ram)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, "");
+}
+
+function productGroupKey(it: LiveMatchItem): string {
+  // Si hay suficientes specs clave extraídas, agrupamos por modelo base + specs para unir tiendas
+  // aunque redacten ligeramente distinto el título.
+  const titleAscii = it.name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/(\d+)\s+(gb|tb)\b/g, "$1$2")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+  const cpu = normToken(it.specs?.cpu);
+  const gpu = normToken(it.specs?.gpu);
+  const ram = normToken(it.specs?.ram);
+  const storage = normToken(it.specs?.storage);
+
+  if (cpu && (gpu || ram || storage)) {
+    const brandModel = titleAscii
+      .split(" ")
+      .filter(
+        (w) =>
+          w &&
+          ![
+            "laptop",
+            "gamer",
+            "notebook",
+            "portatil",
+            "pulgadas",
+            "de",
+            "con",
+            "para",
+            "y",
+            "en",
+          ].includes(w)
+      )
+      .slice(0, 4)
+      .join("-");
+    return `${brandModel}|${cpu}|${gpu}|${ram}|${storage}`;
+  }
+
+  return titleAscii;
+}
+
+function groupProducts(items: LiveMatchItem[]): ProductGroup[] {
+  const tierOrder: Record<MatchTier, number> = { exact: 0, similar: 1, related: 2 };
+  const map = new Map<string, LiveMatchItem[]>();
+
+  for (const it of items) {
+    const k = productGroupKey(it);
+    const list = map.get(k);
+    if (list) {
+      // Evitar duplicar exactamente la misma URL dentro del grupo
+      if (!list.some((x) => x.url === it.url)) {
+        list.push(it);
+      }
+    } else {
+      map.set(k, [it]);
+    }
+  }
+
+  const groups: ProductGroup[] = [];
+  for (const [key, rawOffers] of map.entries()) {
+    const offers = [...rawOffers].sort((a, b) => a.price - b.price);
+    const bestTierItem = [...offers].sort(
+      (a, b) => tierOrder[a.match_tier] - tierOrder[b.match_tier] || b.score - a.score
+    )[0];
+    // Elegir como ficha principal la que tenga más specs o mejor imagen/score
+    const primary =
+      offers.find((o) => o.image && o.specs?.organized_by === "ai") ||
+      offers.find((o) => o.image) ||
+      bestTierItem;
+
+    groups.push({
+      key,
+      primary,
+      offers,
+      bestPrice: offers[0].price,
+      maxPrice: offers[offers.length - 1].price,
+      bestScore: Math.max(...offers.map((o) => o.score)),
+      bestTier: bestTierItem.match_tier,
+    });
+  }
+  return groups;
+}
+
+export function SearchPanel({ externalQuery }: SearchPanelProps) {
   const [loading, setLoading] = useState(false);
   const [parsed, setParsed] = useState<ParsedQueryInfo | null>(null);
   const [pendingStores, setPendingStores] = useState<string[]>([]);
@@ -50,20 +144,16 @@ export function SearchPanel() {
   const [items, setItems] = useState<LiveMatchItem[]>([]);
   const [fromCache, setFromCache] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
 
   const [tierFilter, setTierFilter] = useState<"all" | MatchTier>("all");
   const [storeFilter, setStoreFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<"relevance" | "price_asc">("relevance");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
 
   const esRef = useRef<EventSource | null>(null);
 
-  useEffect(() => {
-    return () => {
-      esRef.current?.close();
-    };
-  }, []);
-
-  const runSearch = (queryText: string) => {
+  const runSearch = useCallback((queryText: string) => {
     const q = queryText.trim();
     if (q.length < 2) return;
 
@@ -75,6 +165,7 @@ export function SearchPanel() {
     setPendingStores([]);
     setParsed(null);
     setFromCache(false);
+    setSelectedGroupKey(null);
 
     const url = `${API_URL}/api/search/stream?q=${encodeURIComponent(q)}`;
     const es = new EventSource(url);
@@ -116,6 +207,13 @@ export function SearchPanel() {
       });
     });
 
+    es.addEventListener("ai_organized", (ev) => {
+      const data = JSON.parse(ev.data);
+      if (Array.isArray(data.items)) {
+        setItems(data.items);
+      }
+    });
+
     es.addEventListener("done", () => {
       setLoading(false);
       setPendingStores([]);
@@ -124,7 +222,6 @@ export function SearchPanel() {
 
     es.onerror = async () => {
       es.close();
-      // Fallback silencioso al endpoint JSON estándar si SSE falla
       try {
         const res = await fetch(`${API_URL}/api/search?q=${encodeURIComponent(q)}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -144,270 +241,568 @@ export function SearchPanel() {
         setPendingStores([]);
       }
     };
-  };
+  }, []);
 
-  const filteredItems = useMemo(() => {
+  useEffect(() => {
+    if (externalQuery) {
+      runSearch(externalQuery.text);
+    }
+  }, [externalQuery, runSearch]);
+
+  useEffect(() => {
+    return () => {
+      esRef.current?.close();
+    };
+  }, []);
+
+  const groupedAll = useMemo(() => groupProducts(items), [items]);
+
+  const filteredGroups = useMemo(() => {
     const tierOrder: Record<MatchTier, number> = { exact: 0, similar: 1, related: 2 };
-    const list = items.filter((it) => {
-      if (tierFilter !== "all" && it.match_tier !== tierFilter) return false;
-      if (storeFilter !== "all" && it.store !== storeFilter) return false;
+    const list = groupedAll.filter((g) => {
+      if (tierFilter !== "all" && g.bestTier !== tierFilter) return false;
+      if (storeFilter !== "all" && !g.offers.some((o) => o.store === storeFilter)) return false;
       return true;
     });
     return [...list].sort((a, b) => {
-      if (sortBy === "price_asc") return a.price - b.price;
-      const t = tierOrder[a.match_tier] - tierOrder[b.match_tier];
+      if (sortBy === "price_asc") return a.bestPrice - b.bestPrice;
+      const t = tierOrder[a.bestTier] - tierOrder[b.bestTier];
       if (t !== 0) return t;
-      if (b.score !== a.score) return b.score - a.score;
-      return a.price - b.price;
+      if (b.bestScore !== a.bestScore) return b.bestScore - a.bestScore;
+      return a.bestPrice - b.bestPrice;
     });
-  }, [items, tierFilter, storeFilter, sortBy]);
+  }, [groupedAll, tierFilter, storeFilter, sortBy]);
+
+  const selectedGroup = useMemo(
+    () => groupedAll.find((g) => g.key === selectedGroupKey) || null,
+    [groupedAll, selectedGroupKey]
+  );
 
   const availableStores = useMemo(
     () => Array.from(new Set(items.map((i) => i.store))).sort(),
     [items]
   );
 
+  const summary = useMemo(() => {
+    if (filteredGroups.length === 0) return null;
+    const minGroup = filteredGroups.reduce((a, b) => (b.bestPrice < a.bestPrice ? b : a));
+    const avg =
+      filteredGroups.reduce((s, g) => s + g.bestPrice, 0) / filteredGroups.length;
+    return {
+      minItem: minGroup.offers[0],
+      avg,
+      totalOffers: filteredGroups.reduce((s, g) => s + g.offers.length, 0),
+    };
+  }, [filteredGroups]);
+
   return (
-    <div className="space-y-6">
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            runSearch(input);
-          }}
-          className="flex flex-col gap-3 sm:flex-row"
-        >
-          <div className="relative flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-5 w-5 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Ej: Laptop ROG Strix G16 U9 16GB RAM 1TB RTX 5070 8GB W11"
-              className="w-full rounded-xl border border-slate-300 bg-slate-50 py-3 pr-4 pl-11 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-100 focus:outline-none"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={loading || input.trim().length < 2}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
-            {loading ? "Buscando en vivo..." : "Buscar en tiendas"}
-          </button>
-        </form>
-
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-slate-500">Ejemplos:</span>
-          {EXAMPLES.map((ex) => (
-            <button
-              key={ex}
-              type="button"
-              onClick={() => {
-                setInput(ex);
-                runSearch(ex);
-              }}
-              className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
-            >
-              {ex}
-            </button>
-          ))}
+    <div className="space-y-4">
+      {/* Estado inicial sobrio */}
+      {!parsed && !loading && items.length === 0 && (
+        <div className="rounded-lg border border-zinc-200 bg-white px-6 py-12 text-center">
+          <p className="text-sm font-medium text-zinc-900">
+            Ingresa un modelo o ficha técnica para consultar precios en vivo.
+          </p>
+          <p className="mt-1 text-xs text-zinc-500">
+            Las coincidencias idénticas entre tiendas se unifican en una sola ficha para comparar
+            precios al instante.
+          </p>
         </div>
+      )}
 
-        {parsed && (
-          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 text-xs">
-            <span className="inline-flex items-center gap-1 font-semibold text-indigo-800">
-              <Sparkles className="h-3.5 w-3.5" />
-              Consulta núcleo:
-            </span>
-            <code className="rounded bg-white px-2 py-0.5 font-mono font-semibold text-indigo-700 shadow-xs">
-              {parsed.core_query}
-            </code>
-            {parsed.specs.length > 0 && (
-              <>
-                <span className="text-slate-400">|</span>
-                <span className="font-medium text-slate-600">Specs detectadas:</span>
-                {parsed.specs.map((spec) => (
-                  <span
-                    key={spec}
-                    className="rounded-md bg-white px-2 py-0.5 font-medium text-slate-700 ring-1 ring-slate-200"
-                  >
-                    {spec}
+      {/* Tira de análisis + estado por tienda */}
+      {(parsed || loading) && (
+        <div className="space-y-2.5 rounded-lg border border-zinc-200 bg-white px-4 py-3">
+          {parsed && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-zinc-500">Núcleo:</span>
+                <span className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono font-medium text-zinc-900">
+                  {parsed.core_query}
+                </span>
+                {parsed.specs.length > 0 && (
+                  <span className="font-mono text-[11px] text-zinc-500">
+                    [{parsed.specs.join(" · ")}]
                   </span>
-                ))}
+                )}
+              </div>
+              {fromCache && (
+                <span className="font-mono text-[11px] font-medium text-emerald-700">
+                  ● caché del día
+                </span>
+              )}
+            </div>
+          )}
+
+          {(pendingStores.length > 0 || storeStats.length > 0) && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-zinc-100 pt-2 font-mono text-[11px] text-zinc-500">
+              {pendingStores.map((st) => (
+                <span key={st} className="inline-flex items-center gap-1.5 text-zinc-400">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-zinc-400" />
+                  {st}
+                </span>
+              ))}
+              {storeStats.map((st) => (
+                <span
+                  key={st.store}
+                  className={st.error ? "text-rose-600" : "text-zinc-700"}
+                >
+                  {st.store}{" "}
+                  <span className="text-zinc-400">
+                    {st.error ? "err" : `${st.count} (${st.elapsed_ms}ms)`}
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Barra de métricas + controles */}
+      {groupedAll.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-white px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+            {summary && (
+              <>
+                <span className="font-medium text-zinc-900">
+                  {filteredGroups.length} modelos{" "}
+                  <span className="font-normal text-zinc-500">
+                    ({summary.totalOffers} ofertas)
+                  </span>
+                </span>
+                <span className="text-zinc-300">|</span>
+                <span className="text-zinc-600">
+                  Mínimo:{" "}
+                  <strong className="font-mono text-emerald-700 tabular-nums">
+                    {formatPrice(summary.minItem.currency, summary.minItem.price)}
+                  </strong>{" "}
+                  <span className="text-zinc-400">({summary.minItem.store})</span>
+                </span>
+                <span className="text-zinc-300">|</span>
+                <span className="hidden text-zinc-600 sm:inline">
+                  Promedio:{" "}
+                  <span className="font-mono text-zinc-900 tabular-nums">
+                    {formatPrice(summary.minItem.currency, summary.avg)}
+                  </span>
+                </span>
               </>
             )}
-            {fromCache && (
-              <span className="ml-auto rounded-full bg-emerald-100 px-2.5 py-0.5 font-medium text-emerald-800">
-                Resultado desde caché
-              </span>
-            )}
           </div>
-        )}
 
-        {(pendingStores.length > 0 || storeStats.length > 0) && (
-          <div className="mt-3 flex flex-wrap gap-2">
-            {pendingStores.map((st) => (
-              <span
-                key={st}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-600"
-              >
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
-                {st}
-              </span>
-            ))}
-            {storeStats.map((st) => (
-              <span
-                key={st.store}
-                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs ${
-                  st.error
-                    ? "border-rose-200 bg-rose-50 text-rose-700"
-                    : "border-emerald-200 bg-emerald-50/70 text-emerald-800"
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <select
+              value={tierFilter}
+              onChange={(e) => setTierFilter(e.target.value as "all" | MatchTier)}
+              className="h-8 rounded-md border border-zinc-200 bg-white px-2 text-zinc-700 focus:border-zinc-900 focus:outline-none"
+            >
+              <option value="all">Coincidencia: Todas</option>
+              <option value="exact">Solo exactas</option>
+              <option value="similar">Solo similares</option>
+              <option value="related">Relacionadas</option>
+            </select>
+
+            <select
+              value={storeFilter}
+              onChange={(e) => setStoreFilter(e.target.value)}
+              className="h-8 rounded-md border border-zinc-200 bg-white px-2 text-zinc-700 focus:border-zinc-900 focus:outline-none"
+            >
+              <option value="all">Tienda: Todas</option>
+              {availableStores.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as "relevance" | "price_asc")}
+              className="h-8 rounded-md border border-zinc-200 bg-white px-2 text-zinc-700 focus:border-zinc-900 focus:outline-none"
+            >
+              <option value="relevance">Orden: Relevancia</option>
+              <option value="price_asc">Orden: Menor precio</option>
+            </select>
+
+            <div className="flex h-8 items-center rounded-md border border-zinc-200 p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode("list")}
+                title="Lista técnica"
+                className={`rounded px-2 py-1 ${
+                  viewMode === "list"
+                    ? "bg-zinc-950 text-white"
+                    : "text-zinc-500 hover:text-zinc-900"
                 }`}
               >
-                {st.error ? (
-                  <AlertCircle className="h-3.5 w-3.5" />
-                ) : (
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                )}
-                <strong>{st.store}</strong>
-                <span>
-                  {st.error ? "timeout/error" : `${st.count} (${st.elapsed_ms} ms)`}
-                </span>
-              </span>
-            ))}
+                <List className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("grid")}
+                title="Grilla"
+                className={`rounded px-2 py-1 ${
+                  viewMode === "grid"
+                    ? "bg-zinc-950 text-white"
+                    : "text-zinc-500 hover:text-zinc-900"
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
-        )}
-      </section>
+        </div>
+      )}
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
           {errorMsg}
         </div>
       )}
 
-      {items.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="font-semibold text-slate-600">Coincidencia:</span>
-              {(["all", "exact", "similar", "related"] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setTierFilter(t)}
-                  className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                    tierFilter === t
-                      ? "bg-slate-900 text-white"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                  }`}
-                >
-                  {t === "all" ? "Todas" : TIER_META[t].label}
-                </button>
-              ))}
-            </div>
+      {/* Vista Lista Técnica Unificada */}
+      {filteredGroups.length > 0 && viewMode === "list" && (
+        <div className="divide-y divide-zinc-200 overflow-hidden rounded-lg border border-zinc-200 bg-white">
+          {filteredGroups.map((g) => {
+            const it = g.primary;
+            const best = g.offers[0];
+            const storeNames = Array.from(new Set(g.offers.map((o) => o.store)));
+            const specLine = [
+              it.specs?.cpu,
+              it.specs?.gpu,
+              it.specs?.ram,
+              it.specs?.storage,
+              it.specs?.os,
+            ]
+              .filter(Boolean)
+              .join(" · ");
 
-            <div className="flex items-center gap-2 text-xs">
-              <select
-                value={storeFilter}
-                onChange={(e) => setStoreFilter(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-700"
+            return (
+              <div
+                key={g.key}
+                className="flex flex-col justify-between gap-4 px-4 py-3.5 transition hover:bg-zinc-50/80 sm:flex-row sm:items-center"
               >
-                <option value="all">Todas las tiendas</option>
-                {availableStores.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
+                <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-md border border-zinc-200 bg-white p-1">
+                    {it.image ? (
+                      <img
+                        src={it.image}
+                        alt={it.name}
+                        className="max-h-full max-w-full object-contain"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <Cpu className="h-5 w-5 text-zinc-300" />
+                    )}
+                  </div>
 
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as "relevance" | "price_asc")}
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-slate-700"
-              >
-                <option value="relevance">Orden: Relevancia inteligente</option>
-                <option value="price_asc">Orden: Menor precio</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredItems.map((it) => {
-              const tier = TIER_META[it.match_tier];
-              return (
-                <article
-                  key={it.url}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-xs transition hover:shadow-md"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">
-                        {it.store}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-zinc-900">
+                        {storeNames.length > 1
+                          ? `${storeNames.length} tiendas (${storeNames.join(", ")})`
+                          : storeNames[0]}
                       </span>
                       <span
-                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${tier.cls}`}
+                        className={`rounded border px-1.5 py-0.2 font-mono text-[10px] font-medium ${
+                          TIER_STYLE[g.bestTier]
+                        }`}
                       >
-                        {tier.label} · {it.score}%
+                        {TIER_LABEL[g.bestTier]} {g.bestScore}%
                       </span>
                     </div>
 
-                    {it.image && (
-                      <div className="flex h-36 items-center justify-center overflow-hidden rounded-xl bg-slate-50 p-2">
-                        <img
-                          src={it.image}
-                          alt={it.name}
-                          className="max-h-full max-w-full object-contain"
-                          loading="lazy"
-                        />
-                      </div>
-                    )}
-
-                    <h3 className="line-clamp-2 text-sm font-semibold text-slate-900">
+                    <h3 className="mt-0.5 line-clamp-1 text-sm font-medium text-zinc-950">
                       {it.name}
                     </h3>
 
-                    {(it.matched_specs.length > 0 || it.missing_specs.length > 0) && (
-                      <div className="flex flex-wrap gap-1">
-                        {it.matched_specs.map((s) => (
-                          <span
-                            key={`ok-${s}`}
-                            className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700"
-                          >
-                            ✓ {s}
-                          </span>
-                        ))}
-                        {it.missing_specs.map((s) => (
-                          <span
-                            key={`miss-${s}`}
-                            className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700"
-                          >
-                            ? {s}
-                          </span>
-                        ))}
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-500">
+                      {specLine || "Sin ficha técnica detallada en el título"}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center justify-between gap-4 sm:justify-end">
+                  <div className="text-right">
+                    <div className="font-mono text-base font-semibold text-zinc-950 tabular-nums">
+                      {g.offers.length > 1 && g.bestPrice < g.maxPrice ? "Desde " : ""}
+                      {formatPrice(best.currency, g.bestPrice)}
+                    </div>
+                    {g.offers.length > 1 && (
+                      <div className="font-mono text-[10px] text-zinc-400">
+                        mejor en {best.store}
                       </div>
                     )}
                   </div>
 
-                  <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
-                    <span className="text-lg font-bold text-slate-900">
-                      {formatPrice(it.currency, it.price)}
-                    </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedGroupKey(g.key)}
+                      className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-400 hover:text-zinc-950"
+                    >
+                      {g.offers.length > 1 ? `Ver precios (${g.offers.length})` : "Ficha"}
+                    </button>
                     <a
-                      href={it.url}
+                      href={best.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-600"
+                      className="inline-flex items-center gap-1 rounded-md bg-zinc-950 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-zinc-800"
                     >
-                      Ver tienda
-                      <ExternalLink className="h-3.5 w-3.5" />
+                      Abrir
+                      <ArrowUpRight className="h-3.5 w-3.5" />
                     </a>
                   </div>
-                </article>
-              );
-            })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Vista Grilla Editorial Unificada */}
+      {filteredGroups.length > 0 && viewMode === "grid" && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredGroups.map((g) => {
+            const it = g.primary;
+            const best = g.offers[0];
+            const storeNames = Array.from(new Set(g.offers.map((o) => o.store)));
+
+            return (
+              <article
+                key={g.key}
+                className="flex flex-col justify-between rounded-lg border border-zinc-200 bg-white p-4 transition hover:border-zinc-400"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-mono text-[11px] font-semibold text-zinc-900">
+                      {storeNames.length > 1
+                        ? `${storeNames.length} tiendas`
+                        : storeNames[0]}
+                    </span>
+                    <span
+                      className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                        TIER_STYLE[g.bestTier]
+                      }`}
+                    >
+                      {TIER_LABEL[g.bestTier]} {g.bestScore}%
+                    </span>
+                  </div>
+
+                  <div className="my-3 flex h-32 items-center justify-center rounded-md border border-zinc-100 bg-white p-2">
+                    {it.image ? (
+                      <img
+                        src={it.image}
+                        alt={it.name}
+                        className="max-h-full max-w-full object-contain"
+                        loading="lazy"
+                      />
+                    ) : (
+                      <Cpu className="h-8 w-8 text-zinc-300" />
+                    )}
+                  </div>
+
+                  <h3 className="line-clamp-2 min-h-[2.5rem] text-sm font-medium text-zinc-950">
+                    {it.name}
+                  </h3>
+
+                  <div className="mt-2 flex items-baseline gap-2">
+                    <span className="font-mono text-lg font-semibold text-zinc-950 tabular-nums">
+                      {g.offers.length > 1 && g.bestPrice < g.maxPrice ? "Desde " : ""}
+                      {formatPrice(best.currency, g.bestPrice)}
+                    </span>
+                    {g.offers.length > 1 && (
+                      <span className="font-mono text-[11px] text-zinc-400">
+                        en {best.store}
+                      </span>
+                    )}
+                  </div>
+
+                  {it.specs && (it.specs.cpu || it.specs.gpu || it.specs.ram || it.specs.storage) && (
+                    <p className="mt-2 line-clamp-2 font-mono text-[11px] text-zinc-500">
+                      {[it.specs.cpu, it.specs.gpu, it.specs.ram, it.specs.storage]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                  )}
+                </div>
+
+                <div className="mt-4 flex items-center justify-between gap-2 border-t border-zinc-100 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGroupKey(g.key)}
+                    className="text-xs font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-4 hover:text-zinc-950"
+                  >
+                    {g.offers.length > 1
+                      ? `Comparar ${g.offers.length} tiendas`
+                      : "Ver ficha técnica"}
+                  </button>
+                  <a
+                    href={best.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md bg-zinc-950 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+                  >
+                    Abrir
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Drawer lateral derecho: Precios por tienda + Ficha técnica */}
+      {selectedGroup && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-zinc-950/30">
+          <div className="flex h-full w-full max-w-md flex-col justify-between overflow-y-auto border-l border-zinc-200 bg-white p-6">
+            <div>
+              <div className="flex items-start justify-between gap-4 border-b border-zinc-200 pb-4">
+                <div>
+                  <div className="flex items-center gap-2 font-mono text-[11px] text-zinc-500">
+                    <span className="font-semibold text-zinc-950">
+                      {selectedGroup.offers.length}{" "}
+                      {selectedGroup.offers.length === 1 ? "tienda" : "tiendas"}
+                    </span>
+                    <span>·</span>
+                    <span>
+                      {TIER_LABEL[selectedGroup.bestTier]} {selectedGroup.bestScore}%
+                    </span>
+                    {selectedGroup.primary.specs?.organized_by === "ai" && <span>· Gemini</span>}
+                  </div>
+                  <h3 className="mt-1.5 text-sm font-semibold text-zinc-950">
+                    {selectedGroup.primary.name}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedGroupKey(null)}
+                  className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-950"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 flex items-center gap-4">
+                {selectedGroup.primary.image && (
+                  <img
+                    src={selectedGroup.primary.image}
+                    alt={selectedGroup.primary.name}
+                    className="h-20 w-20 rounded-md border border-zinc-200 object-contain p-1.5"
+                  />
+                )}
+                <div>
+                  <div className="font-mono text-[11px] text-zinc-500">Mejor precio</div>
+                  <div className="font-mono text-2xl font-semibold text-zinc-950 tabular-nums">
+                    {formatPrice(selectedGroup.offers[0].currency, selectedGroup.bestPrice)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Tabla de precios por tienda */}
+              <div className="mt-6">
+                <div className="mb-2 font-mono text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+                  Precios por tienda ({selectedGroup.offers.length})
+                </div>
+                <div className="divide-y divide-zinc-100 rounded-md border border-zinc-200">
+                  {selectedGroup.offers.map((offer, idx) => (
+                    <div
+                      key={offer.url}
+                      className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-semibold text-zinc-950">
+                            {offer.store}
+                          </span>
+                          {idx === 0 && selectedGroup.offers.length > 1 && (
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-700">
+                              Más bajo
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-3">
+                        <span className="font-mono font-semibold text-zinc-950 tabular-nums">
+                          {formatPrice(offer.currency, offer.price)}
+                        </span>
+                        <a
+                          href={offer.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded border border-zinc-200 px-2 py-1 font-medium text-zinc-700 hover:border-zinc-950 hover:text-zinc-950"
+                        >
+                          Ir
+                          <ArrowUpRight className="h-3 w-3" />
+                        </a>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {selectedGroup.primary.specs && (
+                <div className="mt-6">
+                  <div className="mb-2 font-mono text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+                    Especificaciones
+                  </div>
+                  <dl className="divide-y divide-zinc-100 border-y border-zinc-200 text-xs">
+                    {[
+                      ["Procesador", selectedGroup.primary.specs.cpu],
+                      ["Gráficos", selectedGroup.primary.specs.gpu],
+                      ["Memoria RAM", selectedGroup.primary.specs.ram],
+                      ["Almacenamiento", selectedGroup.primary.specs.storage],
+                      ["Pantalla", selectedGroup.primary.specs.screen],
+                      ["Sistema", selectedGroup.primary.specs.os],
+                    ].map(([label, val]) => (
+                      <div key={String(label)} className="flex justify-between gap-4 py-2">
+                        <dt className="text-zinc-500">{label}</dt>
+                        <dd className="text-right font-mono font-medium text-zinc-950">
+                          {val || "—"}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+              )}
+
+              {(selectedGroup.primary.matched_specs.length > 0 ||
+                selectedGroup.primary.missing_specs.length > 0) && (
+                <div className="mt-5 space-y-2 text-xs">
+                  {selectedGroup.primary.matched_specs.length > 0 && (
+                    <div>
+                      <span className="text-zinc-500">Coincide: </span>
+                      <span className="font-mono text-emerald-700">
+                        {selectedGroup.primary.matched_specs.join(", ")}
+                      </span>
+                    </div>
+                  )}
+                  {selectedGroup.primary.missing_specs.length > 0 && (
+                    <div>
+                      <span className="text-zinc-500">No coincide / ausente: </span>
+                      <span className="font-mono text-zinc-600">
+                        {selectedGroup.primary.missing_specs.join(", ")}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-6 border-t border-zinc-200 pt-4">
+              <a
+                href={selectedGroup.offers[0].url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2.5 text-xs font-medium text-white hover:bg-zinc-800"
+              >
+                Abrir mejor oferta ({selectedGroup.offers[0].store})
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </a>
+            </div>
           </div>
-        </section>
+        </div>
       )}
     </div>
   );

@@ -22,6 +22,7 @@ from .common import ROBOTS_TTL_SEC, USER_AGENT, build_search_url, can_fetch, wit
 from .falabella import parse_next_falabella
 from .html import parse_html
 from .ripley import parse_next_ripley
+from .serper import fetch_serper_shopping
 from .vtex import parse_vtex, vtex_categories
 
 log = logging.getLogger(__name__)
@@ -127,11 +128,22 @@ class AsyncScraper:
             log.warning("Error buscando '%s' en %s: %s", used, cfg.name, exc)
             return StoreSearchResult(cfg.name, [], elapsed, used, error=str(exc))
 
+    async def search_serper(self, parsed: ParsedQuery, api_key: str,
+                            timeout: float = 6.0) -> StoreSearchResult:
+        """Consulta Google Shopping Perú vía Serper.dev (Falabella, Ripley, Hiraoka, etc.)."""
+        items, elapsed, err = await fetch_serper_shopping(
+            self._client, parsed.core_query, api_key, timeout=timeout
+        )
+        return StoreSearchResult("Google Shopping (PE)", items, elapsed, parsed.core_query, error=err)
+
     async def search_all_stream(self, stores: list[StoreCfg], parsed: ParsedQuery,
-                                timeout: float = 6.0) -> AsyncIterator[StoreSearchResult]:
+                                timeout: float = 6.0,
+                                serper_api_key: str | None = None) -> AsyncIterator[StoreSearchResult]:
         """Consulta las tiendas compatibles en paralelo y emite resultados conforme responde cada una."""
         live_stores = [cfg for cfg in stores if build_search_url(cfg, parsed.core_query)]
         tasks = [asyncio.create_task(self.search_store(cfg, parsed, timeout)) for cfg in live_stores]
+        if serper_api_key:
+            tasks.append(asyncio.create_task(self.search_serper(parsed, serper_api_key, timeout)))
         for fut in asyncio.as_completed(tasks):
             yield await fut
 

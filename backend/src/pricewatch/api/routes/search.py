@@ -1,7 +1,10 @@
-"""Rutas de búsqueda inteligente en vivo (JSON y streaming SSE)."""
+"""Rutas de búsqueda inteligente en vivo (JSON y streaming SSE) con caché diario e historial."""
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -9,11 +12,16 @@ from fastapi.responses import StreamingResponse
 from ...core.cache import CacheBackend
 from ...core.config import Settings, StoreCfg
 from ...core.models import Item
+from ...core.storage import Database
 from ...scrapers import AsyncScraper
-from ...services import parse_query, rank_items
+from ...services import ParsedQuery, organize_specs_ai, parse_query, rank_items
 from ..serializers import serialize_match, serialize_parsed, sse_event
 
 router = APIRouter(prefix="/api")
+
+
+def _today_lima() -> str:
+    return datetime.now(ZoneInfo("America/Lima")).date().isoformat()
 
 
 async def _check_rate_limit(request: Request) -> None:
@@ -24,6 +32,77 @@ async def _check_rate_limit(request: Request) -> None:
         raise HTTPException(status_code=429, detail="Demasiadas búsquedas seguidas. Espera un minuto.")
 
 
+async def _get_cached_today(
+    cache: CacheBackend,
+    db: Database,
+    query_norm: str,
+    day: str,
+) -> dict | None:
+    mem_key = f"search:{day}:{query_norm}"
+    cached = await cache.get_json(mem_key)
+    if cached is not None:
+        return cached
+    db_cached = db.get_daily_search(query_norm, day)
+    if db_cached is not None:
+        await cache.set_json(mem_key, db_cached, 3600)
+        return db_cached
+    return None
+
+
+async def _persist_search_results(
+    cache: CacheBackend,
+    db: Database,
+    query_norm: str,
+    day: str,
+    payload: dict,
+    serialized_items: list[dict],
+    ttl_sec: int,
+) -> None:
+    if not serialized_items:
+        return
+    history_items = [
+        Item(
+            store=it["store"],
+            name=it["name"],
+            url=it["url"],
+            price=it["price"],
+            currency=it["currency"],
+            image=it.get("image"),
+        )
+        for it in serialized_items
+    ]
+    db.save(history_items, day)
+    db.save_daily_search(query_norm, day, payload)
+    await cache.set_json(f"search:{day}:{query_norm}", payload, ttl_sec)
+
+
+async def _apply_ai_specs(
+    serialized_items: list[dict],
+    parsed: ParsedQuery,
+    st: Settings,
+    cache: CacheBackend,
+) -> tuple[list[dict], bool]:
+    """Si hay GEMINI_API_KEY, organiza las specs con Gemini y filtra categorías ajenas."""
+    if not serialized_items or not os.getenv("GEMINI_API_KEY"):
+        return serialized_items, False
+
+    ai_map = await organize_specs_ai(serialized_items, st.model, cache)
+    if not ai_map:
+        return serialized_items, False
+
+    cleaned: list[dict] = []
+    for it in serialized_items:
+        ai_spec = ai_map.get(it["url"])
+        if ai_spec:
+            cat = ai_spec.get("category", "producto")
+            if parsed.target_category in ("laptop", "celular") and cat not in (parsed.target_category, "producto", "otro"):
+                continue
+            it = {**it, "specs": ai_spec}
+        it.pop("raw_specs", None)
+        cleaned.append(it)
+    return cleaned, True
+
+
 @router.get("/search")
 async def live_search(
     request: Request,
@@ -31,10 +110,12 @@ async def live_search(
 ) -> dict:
     await _check_rate_limit(request)
     st: Settings = request.app.state.settings
-    parsed = parse_query(q)
+    db: Database = request.app.state.db
     c: CacheBackend = request.app.state.cache
-    cache_key = f"search:{parsed.normalized}"
-    cached = await c.get_json(cache_key)
+    parsed = parse_query(q)
+    day = _today_lima()
+
+    cached = await _get_cached_today(c, db, parsed.normalized, day)
     if cached is not None:
         return {**cached, "cached": True}
 
@@ -43,7 +124,11 @@ async def live_search(
     all_items: list[Item] = []
     store_stats: list[dict] = []
 
-    async for res in sc.search_all_stream(configured, parsed, timeout=st.search_timeout):
+    stream_kwargs = {"timeout": st.search_timeout}
+    if st.serper_api_key:
+        stream_kwargs["serper_api_key"] = st.serper_api_key
+
+    async for res in sc.search_all_stream(configured, parsed, **stream_kwargs):
         all_items.extend(res.items)
         store_stats.append({
             "store": res.store,
@@ -54,15 +139,19 @@ async def live_search(
         })
 
     ranked = rank_items(all_items, parsed)
+    serialized = [serialize_match(m) for m in ranked]
+    serialized, ai_used = await _apply_ai_specs(serialized, parsed, st, c)
+
     payload = {
         "query": serialize_parsed(parsed),
+        "date": day,
         "cached": False,
-        "total": len(ranked),
+        "ai_organized": ai_used,
+        "total": len(serialized),
         "stores": store_stats,
-        "items": [serialize_match(m) for m in ranked],
+        "items": serialized,
     }
-    if ranked:
-        await c.set_json(cache_key, payload, st.cache_ttl_sec)
+    await _persist_search_results(c, db, parsed.normalized, day, payload, serialized, st.cache_ttl_sec)
     return payload
 
 
@@ -73,20 +162,23 @@ async def live_search_stream(
 ) -> StreamingResponse:
     await _check_rate_limit(request)
     st: Settings = request.app.state.settings
-    parsed = parse_query(q)
+    db: Database = request.app.state.db
     c: CacheBackend = request.app.state.cache
     sc: AsyncScraper = request.app.state.scraper
     configured: list[StoreCfg] = request.app.state.stores
-    cache_key = f"search:{parsed.normalized}"
+    parsed = parse_query(q)
+    day = _today_lima()
 
     async def event_gen() -> AsyncIterator[str]:
         live_names = [s.name for s in configured if s.type == "vtex_api" or s.search_url]
+        if st.serper_api_key:
+            live_names.append("Google Shopping (PE)")
         yield sse_event("parsed", {
             "query": serialize_parsed(parsed),
             "stores": live_names,
         })
 
-        cached = await c.get_json(cache_key)
+        cached = await _get_cached_today(c, db, parsed.normalized, day)
         if cached is not None:
             yield sse_event("cached", {**cached, "cached": True})
             yield sse_event("done", {"cached": True, "total": cached.get("total", 0)})
@@ -95,7 +187,11 @@ async def live_search_stream(
         all_items: list[Item] = []
         store_stats: list[dict] = []
 
-        async for res in sc.search_all_stream(configured, parsed, timeout=st.search_timeout):
+        stream_kwargs = {"timeout": st.search_timeout}
+        if st.serper_api_key:
+            stream_kwargs["serper_api_key"] = st.serper_api_key
+
+        async for res in sc.search_all_stream(configured, parsed, **stream_kwargs):
             if await request.is_disconnected():
                 return
             all_items.extend(res.items)
@@ -114,16 +210,22 @@ async def live_search_stream(
             })
 
         ranked_all = rank_items(all_items, parsed)
+        serialized = [serialize_match(m) for m in ranked_all]
+        serialized, ai_used = await _apply_ai_specs(serialized, parsed, st, c)
+        if ai_used and not await request.is_disconnected():
+            yield sse_event("ai_organized", {"items": serialized})
+
         payload = {
             "query": serialize_parsed(parsed),
+            "date": day,
             "cached": False,
-            "total": len(ranked_all),
+            "ai_organized": ai_used,
+            "total": len(serialized),
             "stores": store_stats,
-            "items": [serialize_match(m) for m in ranked_all],
+            "items": serialized,
         }
-        if ranked_all:
-            await c.set_json(cache_key, payload, st.cache_ttl_sec)
-        yield sse_event("done", {"cached": False, "total": len(ranked_all)})
+        await _persist_search_results(c, db, parsed.normalized, day, payload, serialized, st.cache_ttl_sec)
+        yield sse_event("done", {"cached": False, "total": len(serialized)})
 
     return StreamingResponse(
         event_gen(),

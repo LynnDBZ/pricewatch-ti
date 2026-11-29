@@ -8,11 +8,13 @@ from dataclasses import dataclass, field
 from rapidfuzz import fuzz
 
 from ..core.models import Item
+from .specs import ProductSpecs, detect_category, extract_specs_fast
 
 ACCESSORY_WORDS = {
     "mochila", "funda", "maletin", "cargador", "cable", "adaptador", "soporte",
     "base", "cooler", "estuche", "protector", "mica", "case", "carcasa",
-    "teclado", "mouse", "audifono", "audifonos", "parlante", "bateria", "skin",
+    "teclado", "mouse", "audifono", "audifonos", "auricular", "auriculares",
+    "parlante", "bateria", "skin", "monitor", "motherboard", "silla",
 }
 
 FILLER_WORDS = {
@@ -24,7 +26,8 @@ FILLER_WORDS = {
 CATEGORY_WORDS = {
     "laptop", "laptops", "notebook", "notebooks", "ultrabook", "portatil", "portatiles",
     "celular", "celulares", "smartphone", "telefono", "telefonos",
-    "equipo", "sonido", "audifono", "audifonos", "tablet", "monitor", "tv",
+    "equipo", "sonido", "audifono", "audifonos", "auricular", "auriculares",
+    "tablet", "monitor", "tv",
 }
 
 SPEC_SYNONYMS: list[tuple[re.Pattern[str], str, tuple[str, ...]]] = [
@@ -71,6 +74,7 @@ class ParsedQuery:
     core_tokens: tuple[str, ...]
     specs: tuple[SpecRequirement, ...] = field(default_factory=tuple)
     allow_accessories: bool = False
+    target_category: str = "producto"
 
 
 @dataclass(frozen=True)
@@ -80,6 +84,7 @@ class MatchedItem:
     match_tier: str  # "exact" | "similar" | "related"
     matched_specs: tuple[str, ...]
     missing_specs: tuple[str, ...]
+    specs: ProductSpecs = field(default_factory=ProductSpecs)
 
 
 def parse_query(raw: str) -> ParsedQuery:
@@ -116,7 +121,8 @@ def parse_query(raw: str) -> ParsedQuery:
         add_spec(cap.upper(), tuple(dict.fromkeys(aliases)))
 
     tokens = norm.split()
-    allow_accessories = any(t in ACCESSORY_WORDS for t in tokens)
+    target_category = detect_category(raw)
+    allow_accessories = any(t in ACCESSORY_WORDS for t in tokens) and target_category not in ("laptop", "celular")
 
     stripped: list[str] = []
     for tok in tokens:
@@ -151,6 +157,7 @@ def parse_query(raw: str) -> ParsedQuery:
         core_tokens=tuple(core_list),
         specs=tuple(specs),
         allow_accessories=allow_accessories,
+        target_category=target_category,
     )
 
 
@@ -162,7 +169,16 @@ def _contains_alias(text: str, alias: str) -> bool:
 def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
     """Evalúa qué tan bien coincide un producto de tienda con la búsqueda del usuario."""
     title_norm = normalize_text(item.name)
+    full_norm = f"{title_norm} {normalize_text(item.raw_specs or '')}".strip()
     title_words = set(title_norm.split())
+    item_specs = extract_specs_fast(item.name, item.raw_specs)
+
+    # Descartar componentes o periféricos de otra categoría cuando el usuario busca laptop/celular
+    if parsed.target_category in ("laptop", "celular"):
+        if item_specs.category in {"auriculares", "monitor", "motherboard", "gpu", "accesorio"}:
+            return None
+        if item_specs.category != parsed.target_category and item_specs.category != "producto":
+            return None
 
     if not parsed.allow_accessories and (title_words & ACCESSORY_WORDS):
         first_words = title_norm.split()[:3]
@@ -176,7 +192,7 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
     matched_specs: list[str] = []
     missing_specs: list[str] = []
     for spec in parsed.specs:
-        if any(_contains_alias(title_norm, a) for a in spec.aliases):
+        if any(_contains_alias(full_norm, a) for a in spec.aliases):
             matched_specs.append(spec.label)
         else:
             missing_specs.append(spec.label)
@@ -191,9 +207,13 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
     if core_ratio < 0.34 and fuzzy_ratio < 0.55:
         return None
 
+    # Exigir código alfanumérico de modelo (ej. g16, xm5) para considerar similar/exacta
+    model_codes = [t for t in parsed.core_tokens if any(ch.isdigit() for ch in t)]
+    has_model_code = all(_contains_alias(title_norm, mc) for mc in model_codes)
+
     if core_ratio >= 0.99 and (not parsed.specs or (spec_ratio >= 0.8 and len(missing_specs) <= 1)):
         tier = "exact"
-    elif core_ratio >= 0.66 or fuzzy_ratio >= 0.78:
+    elif has_model_code and (core_ratio >= 0.66 or fuzzy_ratio >= 0.78) or not model_codes and (core_ratio >= 0.66 or fuzzy_ratio >= 0.78):
         tier = "similar"
     else:
         tier = "related"
@@ -204,6 +224,7 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
         match_tier=tier,
         matched_specs=tuple(matched_specs),
         missing_specs=tuple(missing_specs),
+        specs=item_specs,
     )
 
 

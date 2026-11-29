@@ -92,8 +92,8 @@ export function CatalogPanel() {
                 <tr>
                   <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
                     No hay productos guardados que coincidan. Ejecuta{" "}
-                    <code className="rounded bg-slate-100 px-1.5 py-0.5">pricewatch demo</code> o{" "}
-                    <code className="rounded bg-slate-100 px-1.5 py-0.5">pricewatch run</code>.
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5">python run.py --scrape</code>{" "}
+                    o <code className="rounded bg-slate-100 px-1.5 py-0.5">pricewatch run</code>.
                   </td>
                 </tr>
               ) : (

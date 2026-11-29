@@ -15,6 +15,17 @@ export interface StoreStat {
   error: string | null;
 }
 
+export interface ProductSpecs {
+  category: string;
+  cpu: string | null;
+  gpu: string | null;
+  ram: string | null;
+  storage: string | null;
+  screen: string | null;
+  os: string | null;
+  organized_by: string;
+}
+
 export interface LiveMatchItem {
   store: string;
   name: string;
@@ -26,6 +37,7 @@ export interface LiveMatchItem {
   match_tier: MatchTier;
   matched_specs: string[];
   missing_specs: string[];
+  specs?: ProductSpecs;
 }
 
 export interface PricePoint {

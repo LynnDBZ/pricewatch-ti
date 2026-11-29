@@ -1,6 +1,7 @@
 """Historial dual: SQLite en local/tests y PostgreSQL cuando existe DATABASE_URL."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,11 @@ CREATE TABLE IF NOT EXISTS prices(
   currency TEXT NOT NULL,
   PRIMARY KEY(product_id, day)
 );
+CREATE TABLE IF NOT EXISTS search_cache(
+  query_norm TEXT PRIMARY KEY,
+  day TEXT NOT NULL,
+  payload TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_prices_day ON prices(day);
 CREATE INDEX IF NOT EXISTS idx_products_store ON products(store);
 """
@@ -40,6 +46,11 @@ CREATE TABLE IF NOT EXISTS prices(
   price DOUBLE PRECISION NOT NULL,
   currency TEXT NOT NULL,
   PRIMARY KEY(product_id, day)
+);
+CREATE TABLE IF NOT EXISTS search_cache(
+  query_norm TEXT PRIMARY KEY,
+  day TEXT NOT NULL,
+  payload TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_prices_day ON prices(day);
 CREATE INDEX IF NOT EXISTS idx_products_store ON products(store);
@@ -257,3 +268,28 @@ class Database:
             "min_price": round(min(prices), 2) if prices else None,
             "series": [{"day": r["day"], "price": float(r["price"])} for r in rows],
         }
+
+    def get_daily_search(self, query_norm: str, day: str) -> dict | None:
+        """Devuelve el resultado cacheado solo si corresponde al día actual."""
+        row = self._fetchone(
+            "SELECT payload FROM search_cache WHERE query_norm=? AND day=?",
+            (query_norm, day),
+        )
+        return json.loads(row["payload"]) if row else None
+
+    def save_daily_search(self, query_norm: str, day: str, payload: dict) -> None:
+        """Guarda/reemplaza el resultado cacheado de la búsqueda para la fecha dada."""
+        raw = json.dumps(payload, ensure_ascii=False)
+        with self.conn:
+            if self.backend == "postgres":
+                with self.conn.cursor() as cur:
+                    cur.execute(
+                        "INSERT INTO search_cache(query_norm,day,payload) VALUES(%s,%s,%s) "
+                        "ON CONFLICT(query_norm) DO UPDATE SET day=excluded.day, payload=excluded.payload",
+                        (query_norm, day, raw),
+                    )
+            else:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO search_cache(query_norm,day,payload) VALUES(?,?,?)",
+                    (query_norm, day, raw),
+                )

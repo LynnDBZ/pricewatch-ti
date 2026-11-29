@@ -3,7 +3,6 @@
 Uso rápido:
     python run.py                 # levanta Backend (:8000) + Frontend (:3000)
     python run.py --backend-only  # levanta solo la API FastAPI
-    python run.py --demo          # genera historial simulado (14 días) sin internet
     python run.py --scrape        # ejecuta un scraping real de las tiendas
 """
 from __future__ import annotations
@@ -47,10 +46,7 @@ def _load_env_file(path: Path) -> dict[str, str]:
 
 
 def _build_env() -> dict[str, str]:
-    env = _load_env_file(BACKEND_DIR / ".env")
-    if (ROOT / ".env").exists():
-        for k, v in _load_env_file(ROOT / ".env").items():
-            env.setdefault(k, v)
+    env = _load_env_file(ROOT / ".env")
     src_path = str(BACKEND_DIR / "src")
     prev_pp = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{src_path}{os.pathsep}{prev_pp}" if prev_pp else src_path
@@ -62,22 +58,10 @@ def _run_cli(py: str, env: dict[str, str], cli_args: list[str]) -> int:
     return proc.returncode
 
 
-def _ensure_seed_db(py: str, env: dict[str, str]) -> None:
-    if env.get("DATABASE_URL"):
-        return
-    db_rel = env.get("DB_PATH", "data/pricewatch.db")
-    db_file = Path(db_rel) if Path(db_rel).is_absolute() else BACKEND_DIR / db_rel
-    if not db_file.exists():
-        print("Base de datos vacía detectada; generando historial demo inicial...")
-        _run_cli(py, env, ["demo", "--no-llm"])
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Ejecuta PriceWatch TI en local.")
     parser.add_argument("--backend-only", action="store_true", help="Inicia solo la API FastAPI")
-    parser.add_argument("--demo", action="store_true", help="Genera historial demo y sale")
     parser.add_argument("--scrape", action="store_true", help="Ejecuta scraping real y sale")
-    parser.add_argument("--no-seed", action="store_true", help="No crear datos demo si falta la BD")
     parser.add_argument("--port", type=int, default=8000, help="Puerto de la API (default: 8000)")
     parser.add_argument("--web-port", type=int, default=3000, help="Puerto del frontend (default: 3000)")
     args = parser.parse_args()
@@ -85,13 +69,8 @@ def main() -> int:
     py = _venv_python()
     env = _build_env()
 
-    if args.demo:
-        return _run_cli(py, env, ["demo", "--no-llm"])
     if args.scrape:
         return _run_cli(py, env, ["run"])
-
-    if not args.no_seed:
-        _ensure_seed_db(py, env)
 
     procs: list[subprocess.Popen] = []
     try:

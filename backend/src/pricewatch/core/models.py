@@ -11,3 +11,4 @@ class Item:
     price: float
     currency: str = "USD"
     image: str | None = None
+    raw_specs: str | None = None

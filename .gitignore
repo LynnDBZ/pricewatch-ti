@@ -13,3 +13,4 @@ web/.next/
 web/out/
 web/.env*.local
 *.tsbuildinfo
+graphify-out/

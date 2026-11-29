@@ -26,6 +26,8 @@ def serialize_match(m: MatchedItem) -> dict:
         "match_tier": m.match_tier,
         "matched_specs": list(m.matched_specs),
         "missing_specs": list(m.missing_specs),
+        "raw_specs": m.item.raw_specs,
+        "specs": m.specs.to_dict(),
     }
 
 

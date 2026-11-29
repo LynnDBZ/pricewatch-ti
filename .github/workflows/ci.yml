@@ -20,8 +20,8 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check src tests
       - run: pytest -q
-      - name: Demo sin internet (humo)
-        run: pricewatch --db /tmp/demo.db demo --no-llm
+      - name: Verificar CLI
+        run: pricewatch --help
 
   test-frontend:
     runs-on: ubuntu-latest

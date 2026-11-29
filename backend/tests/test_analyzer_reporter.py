@@ -38,13 +38,11 @@ def test_verify_accepts_supported_and_rejects_invented_numbers():
 class FakeClient:
     def __init__(self, texts):
         self.texts, self.calls = list(texts), 0
-        self.messages = self
 
     def create(self, **kw):
         self.calls += 1
         txt = self.texts.pop(0)
-        block = type("B", (), {"type": "text", "text": txt})()
-        return type("M", (), {"content": [block]})()
+        return type("I", (), {"output_text": txt})()
 
 
 def test_report_uses_llm_when_verified():
@@ -71,6 +69,6 @@ def test_report_retries_once_and_accepts_second_attempt():
 
 
 def test_no_api_key_uses_template(monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     rep = generate_report(analyze(make_db(), "2026-11-21"))
     assert rep.source == "template"

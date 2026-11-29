@@ -7,7 +7,7 @@ from pricewatch.core.cache import CacheBackend
 from pricewatch.core.config import Settings, StoreCfg
 from pricewatch.core.models import Item
 from pricewatch.core.storage import Database
-from pricewatch.scrapers import StoreSearchResult, build_search_url
+from pricewatch.scrapers import StoreSearchResult, build_search_url, parse_serper_shopping
 
 
 class FakeAsyncScraper:
@@ -144,3 +144,63 @@ def test_api_search_sse_stream():
         events = [line for line in body.splitlines() if line.startswith("data: ")]
         parsed_ev = json.loads(events[0].removeprefix("data: "))
         assert parsed_ev["query"]["core_query"] == "rog strix g16"
+
+
+def test_parse_serper_shopping():
+    sample = {
+        "shopping": [
+            {
+                "title": "Laptop Gamer Asus ROG Strix G16 Ultra 9 16GB 1TB RTX 5070",
+                "source": "Falabella Perú",
+                "link": "https://www.falabella.com.pe/falabella-pe/product/123",
+                "price": "S/ 8,999.00",
+                "imageUrl": "https://img.test/1.jpg",
+                "delivery": "Envío gratis",
+            },
+            {
+                "title": "Laptop Asus ROG Strix G16 RTX 4060",
+                "source": "Ripley",
+                "link": "https://simple.ripley.com.pe/laptop-456",
+                "price": "S/ 6,499.00",
+            },
+        ]
+    }
+    items = parse_serper_shopping(sample)
+    assert len(items) == 2
+    assert items[0].store == "Falabella (Shopping)"
+    assert items[0].price == 8999.0
+    assert items[0].raw_specs and "Envío gratis" in items[0].raw_specs
+    assert items[1].store == "Ripley (Shopping)"
+    assert items[1].price == 6499.0
+
+
+def test_daily_search_cache_refreshes_on_new_day_and_saves_history(monkeypatch):
+    app, fake_scraper = _make_test_app()
+    q = "Laptop ROG Strix G16 RTX 5070"
+    from pricewatch.services.matcher import parse_query
+
+    q_norm = parse_query(q).normalized
+
+    with TestClient(app) as client:
+        # Simular caché de ayer
+        monkeypatch.setattr("pricewatch.api.routes.search._today_lima", lambda: "2026-11-28")
+        r_yesterday = client.get("/api/search", params={"q": q}).json()
+        assert r_yesterday["cached"] is False
+        assert fake_scraper.calls == 1
+
+        # Hoy debe ignorar el caché de ayer, volver a consultar y guardar historial del nuevo día
+        monkeypatch.setattr("pricewatch.api.routes.search._today_lima", lambda: "2026-11-29")
+        r_today = client.get("/api/search", params={"q": q}).json()
+        assert r_today["cached"] is False
+        assert fake_scraper.calls == 2
+
+        # Segunda búsqueda hoy sí debe usar el caché sin llamar al scraper
+        r_today_again = client.get("/api/search", params={"q": q}).json()
+        assert r_today_again["cached"] is True
+        assert fake_scraper.calls == 2
+
+        # El historial en BD debe tener precios guardados para ambos días
+        catalog = client.get("/api/products", params={"q": "RTX 5070"}).json()
+        assert catalog["total"] == 1
+        assert len(catalog["items"][0]["series"]) == 2
+        assert app.state.db.get_daily_search(q_norm, "2026-11-29") is not None

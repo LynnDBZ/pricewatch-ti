@@ -60,17 +60,24 @@ def template_summary(facts: dict) -> str:
 
 
 def llm_summary(facts: dict, model: str, client=None) -> str:
-    import anthropic
+    if client is not None:
+        return client.create(
+            model=model,
+            system=SYSTEM,
+            messages=[{"role": "user",
+                       "content": "Datos verificados (JSON):\n" + json.dumps(facts, ensure_ascii=False)}],
+        ).output_text.strip()
 
-    client = client or anthropic.Anthropic()
-    msg = client.messages.create(
+    from google import genai
+
+    gclient = genai.Client()
+    interaction = gclient.interactions.create(
         model=model,
-        max_tokens=500,
-        system=SYSTEM,
-        messages=[{"role": "user",
-                   "content": "Datos verificados (JSON):\n" + json.dumps(facts, ensure_ascii=False)}],
+        system_instruction=SYSTEM,
+        input="Datos verificados (JSON):\n" + json.dumps(facts, ensure_ascii=False),
+        store=False,
     )
-    return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text").strip()
+    return (interaction.output_text or "").strip()
 
 
 def drops_table(facts: dict) -> str:
@@ -99,10 +106,10 @@ class Report:
     rejected: int = 0
 
 
-def generate_report(facts: dict, model: str = "claude-haiku-5-5", use_llm: bool = True,
+def generate_report(facts: dict, model: str = "gemini-4-hydrogen", use_llm: bool = True,
                     client=None, attempts: int = 2) -> Report:
     summary, source, rejected = None, "template", 0
-    if use_llm and (client is not None or os.getenv("ANTHROPIC_API_KEY")):
+    if use_llm and (client is not None or os.getenv("GEMINI_API_KEY")):
         for _ in range(attempts):
             try:
                 text = llm_summary(facts, model, client)

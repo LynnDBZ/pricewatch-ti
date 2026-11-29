@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from pricewatch.core.config import StoreCfg, demo_store
+from pricewatch.core.config import StoreCfg
 from pricewatch.scrapers import (
     Scraper,
     parse_page,
@@ -36,7 +36,20 @@ def test_parse_price_invalid():
 
 
 def test_parse_html_extracts_products_and_next_page():
-    cfg = demo_store()
+    cfg = StoreCfg(
+        name="HTML Test",
+        start_url="https://webscraper.io/test-sites/e-commerce/static/computers/laptops",
+        currency="USD",
+        selectors={
+            "item": "div.thumbnail",
+            "name": "a.title",
+            "name_attr": "title",
+            "price": ".price",
+            "link": "a.title",
+            "image": "img",
+            "next": "a[rel='next'], a.next",
+        },
+    )
     items, nxt = parse_page(FIXTURE.read_text(encoding="utf-8"), cfg.start_url, cfg)
     assert len(items) == 6
     first = items[0]

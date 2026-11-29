@@ -2,17 +2,19 @@ from .analyzer import analyze
 from .matcher import MatchedItem, ParsedQuery, parse_query, rank_items, score_item
 from .notifier import email_configured, export_csv, save_report, send_email
 from .reporter import Report, generate_report, template_summary, verify
-from .simulate import drift
+from .specs import ProductSpecs, extract_specs_fast, organize_specs_ai
 
 __all__ = [
     "MatchedItem",
     "ParsedQuery",
+    "ProductSpecs",
     "Report",
     "analyze",
-    "drift",
     "email_configured",
     "export_csv",
+    "extract_specs_fast",
     "generate_report",
+    "organize_specs_ai",
     "parse_query",
     "rank_items",
     "save_report",

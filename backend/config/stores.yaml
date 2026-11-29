@@ -42,6 +42,51 @@ stores:
     max_pages: 4
     min_price: 500
 
+  - name: PlazaVea
+    type: vtex_api
+    start_url: https://www.plazavea.com.pe/tecnologia/computo/laptops
+    api_query: laptop
+    category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'
+    currency: PEN
+    max_pages: 4
+    min_price: 500
+
+  - name: Oechsle
+    type: vtex_api
+    start_url: https://www.oechsle.pe/tecnologia/computo/laptops
+    api_query: laptop
+    category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'
+    currency: PEN
+    max_pages: 4
+    min_price: 500
+
+  - name: Metro
+    type: vtex_api
+    start_url: https://www.metro.pe/tecnologia/computo/laptops
+    api_query: laptop
+    category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'
+    currency: PEN
+    max_pages: 3
+    min_price: 500
+
+  - name: Wong
+    type: vtex_api
+    start_url: https://www.wong.pe/tecnologia/computo/laptops
+    api_query: laptop
+    category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'
+    currency: PEN
+    max_pages: 3
+    min_price: 500
+
+  - name: Shopstar
+    type: vtex_api
+    start_url: https://shopstar.pe/tecnologia/computo/laptops
+    api_query: laptop
+    category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'
+    currency: PEN
+    max_pages: 4
+    min_price: 500
+
   # Sodimac comparte plataforma y vendedores (marketplace) con Falabella: se deja apagada
   # para no duplicar productos. Cámbiala a true si quieres incluirla.
   - name: Sodimac

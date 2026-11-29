@@ -3,6 +3,7 @@ import asyncio
 from pricewatch.core.cache import CacheBackend
 from pricewatch.core.models import Item
 from pricewatch.services.matcher import parse_query, rank_items
+from pricewatch.services.specs import extract_specs_fast
 
 
 def test_parse_specific_laptop_query():
@@ -17,6 +18,9 @@ def test_rank_items_distinguishes_exact_similar_and_filters_accessories():
     pq = parse_query("Laptop ROG Strix G16 U9 16GB RAM 1TB RTX 5070 8GB W11")
     items = [
         Item("Falabella", "Mochila ASUS ROG Strix 16 pulgadas", "https://t.test/mochila", 299.0, "PEN"),
+        Item("Promart", "Auriculares de gaming Asus ROG Strix Go Core Cableado", "https://t.test/auric", 479.0, "PEN"),
+        Item("Promart", "ASUS ROG STRIX XG259CMS - Monitor Gamer 24.5", "https://t.test/monitor", 1255.0, "PEN"),
+        Item("Promart", "Motherboard ASUS ROG STRIX B860-A GAMING WIFI", "https://t.test/mobo", 1257.0, "PEN"),
         Item("Ripley", "Laptop Asus ROG Strix G16 Core Ultra 9 16GB 1TB RTX 4060", "https://t.test/4060", 6500.0, "PEN"),
         Item(
             "Promart",
@@ -33,6 +37,19 @@ def test_rank_items_distinguishes_exact_similar_and_filters_accessories():
     assert ranked[1].item.url == "https://t.test/4060"
     assert ranked[1].match_tier == "similar"
     assert "RTX 5070" in ranked[1].missing_specs
+
+
+def test_extract_specs_fast_organizes_raw_store_text():
+    specs = extract_specs_fast(
+        'Laptop gamer Asus ROG Strix G16 16" WUXGA 165 Hz, Ryzen 9 8940HX, '
+        "512 GB SSD, 16 GB RAM, RTX 5060 8 GB, Windows 11 Home, gris + mochila y mouse"
+    )
+    assert specs.category == "laptop"
+    assert specs.cpu and "Ryzen 9" in specs.cpu
+    assert specs.gpu and "RTX 5060" in specs.gpu
+    assert specs.ram == "16 GB"
+    assert specs.storage == "512 GB"
+    assert specs.os and "Windows 11" in specs.os
 
 
 def test_parse_accessory_query_keeps_accessories():

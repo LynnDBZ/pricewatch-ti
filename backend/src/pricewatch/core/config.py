@@ -37,6 +37,7 @@ class Settings:
     cache_ttl_sec: int = 1200
     cors_origins: tuple[str, ...] = ("*",)
     admin_token: str | None = None
+    serper_api_key: str | None = None
 
 
 def get_settings() -> Settings:
@@ -47,13 +48,14 @@ def get_settings() -> Settings:
         drop_threshold=float(os.getenv("DROP_THRESHOLD_PCT", "5")),
         window_days=int(os.getenv("WINDOW_DAYS", "30")),
         request_delay=float(os.getenv("REQUEST_DELAY_SEC", "2")),
-        model=os.getenv("ANTHROPIC_MODEL", "claude-haiku-5-5"),
+        model=os.getenv("GEMINI_MODEL", "gemini-4-hydrogen"),
         database_url=os.getenv("DATABASE_URL") or None,
         redis_url=os.getenv("REDIS_URL") or None,
         search_timeout=float(os.getenv("SEARCH_TIMEOUT_SEC", "6.0")),
         cache_ttl_sec=int(os.getenv("CACHE_TTL_SEC", "1200")),
         cors_origins=origins,
         admin_token=os.getenv("ADMIN_TOKEN") or None,
+        serper_api_key=os.getenv("SERPER_API_KEY") or None,
     )
 
 
@@ -69,16 +71,3 @@ def load_stores(path: str = "config/stores.yaml") -> list[StoreCfg]:
     target = resolve_backend_path(path)
     data = yaml.safe_load(target.read_text(encoding="utf-8"))
     return [StoreCfg(**s) for s in data["stores"] if s.get("enabled", True)]
-
-
-def demo_store() -> StoreCfg:
-    """Sitio de prueba público, usado por el comando demo y por los tests."""
-    return StoreCfg(
-        name="WebScraper Test Site",
-        start_url="https://webscraper.io/test-sites/e-commerce/static/computers/laptops",
-        currency="USD",
-        selectors={
-            "item": "div.thumbnail", "name": "a.title", "name_attr": "title", "price": ".price",
-            "link": "a.title", "image": "img", "next": "a[rel='next'], a.next",
-        },
-    )
