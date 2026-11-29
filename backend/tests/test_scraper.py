@@ -155,3 +155,36 @@ def test_ripley_builds_missing_links_with_site_pattern():
     assert [i.url for i in built] == [i.url for i in real]
     assert ripley_slug("LAPTOP ACER ASPIRE LITE AMD RYZEN 5 8GB RAM 512GB SSD 15.6”") == \
         "laptop-acer-aspire-lite-amd-ryzen-5-8gb-ram-512gb-ssd-156"
+
+
+def test_vtex_extracts_list_price_and_card_teaser():
+    sample = [{
+        "productName": "Laptop Gamer ASUS ROG Strix G16",
+        "link": "/laptop-rog/p",
+        "categories": ["/Computo/Laptops/"],
+        "items": [{
+            "images": [{"imageUrl": "https://img.test/1.jpg"}],
+            "sellers": [{
+                "commertialOffer": {
+                    "Price": 4799.0,
+                    "ListPrice": 6099.0,
+                    "PriceWithoutDiscount": 6099.0,
+                    "AvailableQuantity": 5,
+                    "PromotionTeasers": [{
+                        "Name": "TARJETA OH - PVEA",
+                        "Conditions": {"Parameters": [{"Name": "PaymentMethodId", "Value": "210"}]},
+                        "Effects": {"Parameters": [
+                            {"Name": "PromotionalPriceTableItemsDiscount", "Value": "1500.00"}
+                        ]},
+                    }],
+                }
+            }],
+        }],
+    }]
+    cfg = _cfg("PlazaVea", "vtex_api", "https://www.plazavea.com.pe/x")
+    items = parse_vtex(sample, "https://www.plazavea.com.pe", cfg)
+    assert len(items) == 1
+    assert items[0].price == 4799.0
+    assert items[0].list_price == 6099.0
+    assert items[0].card_price == 4599.0
+    assert items[0].card_name == "Tarjeta Oh!"

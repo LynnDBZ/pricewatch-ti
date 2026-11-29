@@ -35,8 +35,21 @@ def parse_next_ripley(html: str, base_url: str, cfg: StoreCfg) -> list[Item]:
             price = float(p["priceNumber"])
         except (KeyError, TypeError, ValueError):
             continue
+        raw_list = p.get("listPrice") or p.get("fullPrice")
+        list_price = float(raw_list) if raw_list and float(raw_list) > price else None
+        raw_card = p.get("cardPrice") or p.get("tarjetaRipley")
+        card_price = float(raw_card) if raw_card and 0 < float(raw_card) < price else None
         pid = str(p.get("parentProductID") or p["sku"]).lower()
         url = links.get(pid) or urljoin(base_url, f"/{ripley_slug(p['name'])}-{pid}")
-        items.append(Item(cfg.name, " ".join(p["name"].split()), url, price,
-                          p.get("currency") or cfg.currency, p.get("primaryImage")))
+        items.append(Item(
+            cfg.name,
+            " ".join(p["name"].split()),
+            url,
+            price,
+            p.get("currency") or cfg.currency,
+            p.get("primaryImage"),
+            list_price=list_price,
+            card_price=card_price,
+            card_name="Tarjeta Ripley" if card_price else None,
+        ))
     return items

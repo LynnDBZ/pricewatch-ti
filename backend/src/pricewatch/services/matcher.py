@@ -87,7 +87,7 @@ class MatchedItem:
     specs: ProductSpecs = field(default_factory=ProductSpecs)
 
 
-def parse_query(raw: str) -> ParsedQuery:
+def parse_query(raw: str, category: str | None = None) -> ParsedQuery:
     """Extrae el modelo núcleo para consultar tiendas y las especificaciones para rankear."""
     norm = normalize_text(raw)
     specs: list[SpecRequirement] = []
@@ -121,8 +121,12 @@ def parse_query(raw: str) -> ParsedQuery:
         add_spec(cap.upper(), tuple(dict.fromkeys(aliases)))
 
     tokens = norm.split()
-    target_category = detect_category(raw)
-    allow_accessories = any(t in ACCESSORY_WORDS for t in tokens) and target_category not in ("laptop", "celular")
+    detected = detect_category(raw)
+    target_category = category if (category and category != "all") else detected
+    allow_accessories = (
+        target_category in ("accesorio", "auriculares", "monitor", "motherboard", "gpu")
+        or (any(t in ACCESSORY_WORDS for t in tokens) and target_category not in ("laptop", "celular"))
+    )
 
     stripped: list[str] = []
     for tok in tokens:
@@ -173,12 +177,17 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
     title_words = set(title_norm.split())
     item_specs = extract_specs_fast(item.name, item.raw_specs)
 
-    # Descartar componentes o periféricos de otra categoría cuando el usuario busca laptop/celular
+    # Descartar componentes o periféricos de otra categoría cuando el usuario busca o filtra una categoría
     if parsed.target_category in ("laptop", "celular"):
         if item_specs.category in {"auriculares", "monitor", "motherboard", "gpu", "accesorio"}:
             return None
         if item_specs.category != parsed.target_category and item_specs.category != "producto":
             return None
+    elif parsed.target_category in ("monitor", "auriculares", "accesorio", "motherboard", "gpu"):
+        if item_specs.category != parsed.target_category:
+            return None
+    elif parsed.target_category == "componentes" and item_specs.category not in ("motherboard", "gpu"):
+        return None
 
     if not parsed.allow_accessories and (title_words & ACCESSORY_WORDS):
         first_words = title_norm.split()[:3]

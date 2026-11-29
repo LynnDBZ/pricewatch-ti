@@ -1,26 +1,35 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowRight, Search } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { API_URL, HealthStatus } from "@/lib/types";
 import { SearchPanel } from "@/components/SearchPanel";
+import { SearchAutocomplete } from "@/components/SearchAutocomplete";
 import { CatalogPanel } from "@/components/CatalogPanel";
 import { DropsPanel } from "@/components/DropsPanel";
 
 type Tab = "search" | "catalog" | "drops";
 
-const QUICK_QUERIES = [
-  { label: "ROG Strix G16 RTX 5070", query: "Laptop ROG Strix G16 U9 16GB RAM 1TB RTX 5070 8GB W11" },
-  { label: "MacBook Air M3 16GB", query: "MacBook Air M3 16GB" },
-  { label: "iPhone 15 128GB", query: "iPhone 15 128GB" },
-  { label: "Sony WH-1000XM5", query: "Audífonos Sony WH-1000XM5" },
-];
+const CATEGORIES = [
+  { id: "all", label: "Todas", defaultQuery: "" },
+  { id: "laptop", label: "Laptops", defaultQuery: "laptop" },
+  { id: "celular", label: "Celulares", defaultQuery: "celular" },
+  { id: "monitor", label: "Monitores", defaultQuery: "monitor" },
+  { id: "auriculares", label: "Audífonos", defaultQuery: "audifonos" },
+  { id: "accesorio", label: "Accesorios", defaultQuery: "teclado mouse" },
+  { id: "componentes", label: "Componentes", defaultQuery: "tarjeta de video" },
+] as const;
 
 export default function HomePage() {
   const [tab, setTab] = useState<Tab>("search");
   const [health, setHealth] = useState<HealthStatus | null>(null);
-  const [searchInput, setSearchInput] = useState(QUICK_QUERIES[0].query);
-  const [submittedQuery, setSubmittedQuery] = useState<{ text: string; nonce: number } | null>(null);
+  const [searchInput, setSearchInput] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState<string>("all");
+  const [submittedQuery, setSubmittedQuery] = useState<{
+    text: string;
+    category: string;
+    nonce: number;
+  } | null>(null);
 
   useEffect(() => {
     fetch(`${API_URL}/health`)
@@ -29,28 +38,45 @@ export default function HomePage() {
       .catch(() => setHealth(null));
   }, []);
 
-  const triggerSearch = (q: string) => {
+  const triggerSearch = (q: string, cat = selectedCategory) => {
     const clean = q.trim();
-    if (clean.length < 2) return;
+    const fallback = CATEGORIES.find((c) => c.id === cat)?.defaultQuery || "";
+    const finalQuery = clean.length >= 2 ? clean : fallback;
+    if (finalQuery.length < 2) return;
     setTab("search");
     setSearchInput(clean);
-    setSubmittedQuery({ text: clean, nonce: Date.now() });
+    setSelectedCategory(cat);
+    setSubmittedQuery({ text: finalQuery, category: cat, nonce: Date.now() });
+  };
+
+  const handleCategorySelect = (catId: string) => {
+    setSelectedCategory(catId);
+    if (searchInput.trim().length >= 2) {
+      triggerSearch(searchInput, catId);
+    } else if (catId !== "all") {
+      const cat = CATEGORIES.find((c) => c.id === catId);
+      if (cat?.defaultQuery) {
+        triggerSearch(cat.defaultQuery, catId);
+      }
+    }
   };
 
   return (
-    <div className="min-h-screen bg-[#fafafa] text-zinc-950">
+    <div className="min-h-screen bg-[#f7f8fa] text-gray-900">
       {/* Barra superior minimalista de 56px */}
-      <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white/95 backdrop-blur-xs">
+      <header className="sticky top-0 z-30 border-b border-gray-200 bg-white/95 backdrop-blur-xs">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6">
           <div className="flex items-center gap-8">
             <button
               type="button"
               onClick={() => setTab("search")}
-              className="flex items-center gap-2 text-sm font-semibold tracking-tight text-zinc-950"
+              className="flex items-center gap-2 text-sm font-semibold tracking-tight text-gray-900"
             >
-              <span className="inline-block h-2 w-2 rounded-full bg-zinc-950" />
+              <span className="inline-block h-2.5 w-2.5 rounded-full bg-teal-700" />
               PriceWatch
-              <span className="font-mono text-[11px] font-normal text-zinc-400">PE</span>
+              <span className="rounded bg-teal-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-teal-800">
+                PE
+              </span>
             </button>
 
             <nav className="flex h-14 items-center gap-6">
@@ -66,12 +92,12 @@ export default function HomePage() {
                   type="button"
                   onClick={() => setTab(id)}
                   className={`relative flex h-full items-center text-[13px] font-medium transition ${
-                    tab === id ? "text-zinc-950" : "text-zinc-500 hover:text-zinc-900"
+                    tab === id ? "text-teal-800" : "text-gray-500 hover:text-gray-900"
                   }`}
                 >
                   {label}
                   {tab === id && (
-                    <span className="absolute right-0 bottom-0 left-0 h-0.5 bg-zinc-950" />
+                    <span className="absolute right-0 bottom-0 left-0 h-0.5 bg-teal-700" />
                   )}
                 </button>
               ))}
@@ -79,7 +105,7 @@ export default function HomePage() {
           </div>
 
           {health && (
-            <div className="hidden items-center gap-2 font-mono text-[11px] text-zinc-500 sm:flex">
+            <div className="hidden items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 font-mono text-[11px] text-emerald-800 sm:flex">
               <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-600" />
               <span>
                 {health.stores_enabled} tiendas · {health.db_backend}
@@ -89,46 +115,51 @@ export default function HomePage() {
         </div>
       </header>
 
-      {/* Área de consulta rápida */}
+      {/* Área de consulta rápida + categorías */}
       {tab === "search" && (
-        <section className="border-b border-zinc-200 bg-white">
-          <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+        <section className="border-b border-gray-200 bg-white">
+          <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                triggerSearch(searchInput);
+                triggerSearch(searchInput, selectedCategory);
               }}
               className="flex flex-col gap-2 sm:flex-row"
             >
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-                <input
-                  type="text"
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder="Modelo o especificaciones (ej. Laptop ROG Strix G16 U9 16GB 1TB RTX 5070)"
-                  className="h-11 w-full rounded-lg border border-zinc-300 bg-white pr-4 pl-10 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-950 focus:outline-none"
-                />
-              </div>
+              <SearchAutocomplete
+                value={searchInput}
+                category={selectedCategory}
+                onChange={setSearchInput}
+                onSelect={(text, catId) => {
+                  const nextCat = selectedCategory === "all" && catId ? catId : selectedCategory;
+                  triggerSearch(text, nextCat);
+                }}
+              />
+
               <button
                 type="submit"
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-zinc-950 px-5 text-sm font-medium text-white transition hover:bg-zinc-800"
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 text-sm font-medium text-white transition hover:bg-teal-800"
               >
                 Consultar
                 <ArrowRight className="h-4 w-4" />
               </button>
             </form>
 
-            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-500">
-              <span>Ejemplos:</span>
-              {QUICK_QUERIES.map((q) => (
+            {/* Barra de categorías rápidas */}
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-xs text-gray-500">Categorías:</span>
+              {CATEGORIES.map((c) => (
                 <button
-                  key={q.label}
+                  key={c.id}
                   type="button"
-                  onClick={() => triggerSearch(q.query)}
-                  className="underline decoration-zinc-300 underline-offset-4 transition hover:text-zinc-950 hover:decoration-zinc-950"
+                  onClick={() => handleCategorySelect(c.id)}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium transition ${
+                    selectedCategory === c.id
+                      ? "border-teal-700 bg-teal-50 text-teal-800"
+                      : "border-gray-200 bg-white text-gray-600 hover:border-gray-400 hover:text-gray-900"
+                  }`}
                 >
-                  {q.label}
+                  {c.label}
                 </button>
               ))}
             </div>
@@ -138,7 +169,12 @@ export default function HomePage() {
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
         {tab === "search" && (
-          <SearchPanel externalQuery={submittedQuery} onQuickQuery={triggerSearch} />
+          <SearchPanel
+            externalQuery={submittedQuery}
+            activeCategory={selectedCategory}
+            onCategoryChange={setSelectedCategory}
+            onQuickQuery={(q) => triggerSearch(q, "all")}
+          />
         )}
         {tab === "catalog" && <CatalogPanel />}
         {tab === "drops" && <DropsPanel />}

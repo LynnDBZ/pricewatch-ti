@@ -203,4 +203,32 @@ def test_daily_search_cache_refreshes_on_new_day_and_saves_history(monkeypatch):
         catalog = client.get("/api/products", params={"q": "RTX 5070"}).json()
         assert catalog["total"] == 1
         assert len(catalog["items"][0]["series"]) == 2
-        assert app.state.db.get_daily_search(q_norm, "2026-11-29") is not None
+        assert app.state.db.get_daily_search(f"all:{q_norm}", "2026-11-29") is not None
+
+
+def test_products_history_by_urls():
+    app, _ = _make_test_app()
+    with TestClient(app) as client:
+        res = client.post("/api/products/history", json={"urls": ["https://f.test/1", "https://nope.test/x"]})
+        assert res.status_code == 200
+        series = res.json()["series"]
+        assert len(series) == 1
+        assert series[0]["store"] == "Falabella"
+        assert len(series[0]["series"]) == 2
+
+
+def test_recent_searches_and_category_filter():
+    app, _ = _make_test_app()
+    with TestClient(app) as client:
+        r = client.get("/api/search", params={"q": "ROG Strix", "category": "monitor"})
+        assert r.status_code == 200
+        # Los items del fake_scraper son laptops, así que filtrando por monitor debe dar 0
+        assert r.json()["total"] == 0
+
+        r2 = client.get("/api/search", params={"q": "ROG Strix", "category": "laptop"})
+        assert r2.status_code == 200
+        assert r2.json()["total"] == 2
+
+        recent = client.get("/api/search/recent").json()["items"]
+        assert len(recent) >= 1
+        assert recent[0]["query"] == "ROG Strix"

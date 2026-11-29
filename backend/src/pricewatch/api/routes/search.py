@@ -14,7 +14,7 @@ from ...core.config import Settings, StoreCfg
 from ...core.models import Item
 from ...core.storage import Database
 from ...scrapers import AsyncScraper
-from ...services import ParsedQuery, organize_specs_ai, parse_query, rank_items
+from ...services import ParsedQuery, build_suggestions, organize_specs_ai, parse_query, rank_items
 from ..serializers import serialize_match, serialize_parsed, sse_event
 
 router = APIRouter(prefix="/api")
@@ -103,19 +103,50 @@ async def _apply_ai_specs(
     return cleaned, True
 
 
+@router.get("/search/recent")
+async def recent_searches(
+    request: Request,
+    limit: int = Query(default=8, ge=1, le=20),
+) -> dict:
+    d: Database = request.app.state.db
+    return {"items": d.recent_searches(limit=limit)}
+
+
+@router.get("/search/suggest")
+async def search_suggest(
+    request: Request,
+    q: str = Query(..., min_length=2, max_length=80),
+    category: str | None = Query(default=None),
+    limit: int = Query(default=10, ge=1, le=15),
+) -> dict:
+    d: Database = request.app.state.db
+    c: CacheBackend = request.app.state.cache
+    items = await build_suggestions(
+        q,
+        db=d,
+        cache=c,
+        category=category or "all",
+        limit=limit,
+    )
+    return {"query": q.strip(), "items": items}
+
+
 @router.get("/search")
 async def live_search(
     request: Request,
     q: str = Query(..., min_length=2, max_length=160),
+    category: str | None = Query(default=None),
 ) -> dict:
     await _check_rate_limit(request)
     st: Settings = request.app.state.settings
     db: Database = request.app.state.db
     c: CacheBackend = request.app.state.cache
-    parsed = parse_query(q)
+    cat_norm = (category or "all").strip().lower()
+    parsed = parse_query(q, category=cat_norm)
     day = _today_lima()
+    cache_id = f"{cat_norm}:{parsed.normalized}"
 
-    cached = await _get_cached_today(c, db, parsed.normalized, day)
+    cached = await _get_cached_today(c, db, cache_id, day)
     if cached is not None:
         return {**cached, "cached": True}
 
@@ -151,7 +182,7 @@ async def live_search(
         "stores": store_stats,
         "items": serialized,
     }
-    await _persist_search_results(c, db, parsed.normalized, day, payload, serialized, st.cache_ttl_sec)
+    await _persist_search_results(c, db, cache_id, day, payload, serialized, st.cache_ttl_sec)
     return payload
 
 
@@ -159,6 +190,7 @@ async def live_search(
 async def live_search_stream(
     request: Request,
     q: str = Query(..., min_length=2, max_length=160),
+    category: str | None = Query(default=None),
 ) -> StreamingResponse:
     await _check_rate_limit(request)
     st: Settings = request.app.state.settings
@@ -166,8 +198,10 @@ async def live_search_stream(
     c: CacheBackend = request.app.state.cache
     sc: AsyncScraper = request.app.state.scraper
     configured: list[StoreCfg] = request.app.state.stores
-    parsed = parse_query(q)
+    cat_norm = (category or "all").strip().lower()
+    parsed = parse_query(q, category=cat_norm)
     day = _today_lima()
+    cache_id = f"{cat_norm}:{parsed.normalized}"
 
     async def event_gen() -> AsyncIterator[str]:
         live_names = [s.name for s in configured if s.type == "vtex_api" or s.search_url]
@@ -178,7 +212,7 @@ async def live_search_stream(
             "stores": live_names,
         })
 
-        cached = await _get_cached_today(c, db, parsed.normalized, day)
+        cached = await _get_cached_today(c, db, cache_id, day)
         if cached is not None:
             yield sse_event("cached", {**cached, "cached": True})
             yield sse_event("done", {"cached": True, "total": cached.get("total", 0)})
@@ -224,7 +258,7 @@ async def live_search_stream(
             "stores": store_stats,
             "items": serialized,
         }
-        await _persist_search_results(c, db, parsed.normalized, day, payload, serialized, st.cache_ttl_sec)
+        await _persist_search_results(c, db, cache_id, day, payload, serialized, st.cache_ttl_sec)
         yield sse_event("done", {"cached": False, "total": len(serialized)})
 
     return StreamingResponse(

@@ -3,6 +3,7 @@ from .matcher import MatchedItem, ParsedQuery, parse_query, rank_items, score_it
 from .notifier import email_configured, export_csv, save_report, send_email
 from .reporter import Report, generate_report, template_summary, verify
 from .specs import ProductSpecs, extract_specs_fast, organize_specs_ai
+from .suggest import build_suggestions
 
 __all__ = [
     "MatchedItem",
@@ -10,6 +11,7 @@ __all__ = [
     "ProductSpecs",
     "Report",
     "analyze",
+    "build_suggestions",
     "email_configured",
     "export_csv",
     "extract_specs_fast",

@@ -31,6 +31,9 @@ export interface LiveMatchItem {
   name: string;
   url: string;
   price: number;
+  list_price?: number | null;
+  card_price?: number | null;
+  card_name?: string | null;
   currency: string;
   image: string | null;
   score: number;
@@ -38,6 +41,16 @@ export interface LiveMatchItem {
   matched_specs: string[];
   missing_specs: string[];
   specs?: ProductSpecs;
+}
+
+export interface ProductGroup {
+  key: string;
+  primary: LiveMatchItem;
+  offers: LiveMatchItem[];
+  bestPrice: number;
+  maxPrice: number;
+  bestScore: number;
+  bestTier: MatchTier;
 }
 
 export interface PricePoint {
@@ -95,6 +108,13 @@ export interface HealthStatus {
   db_backend: string;
   cache_backend: string;
   stores_enabled: number;
+}
+
+export interface SuggestItem {
+  text: string;
+  category: string | null;
+  category_id: string | null;
+  source: "local" | "google";
 }
 
 export const API_URL =

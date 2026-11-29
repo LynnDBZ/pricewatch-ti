@@ -12,3 +12,6 @@ class Item:
     currency: str = "USD"
     image: str | None = None
     raw_specs: str | None = None
+    list_price: float | None = None
+    card_price: float | None = None
+    card_name: str | None = None

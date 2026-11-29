@@ -72,6 +72,8 @@ class Database:
             self.conn = psycopg.connect(target, row_factory=dict_row)
             with self.conn.cursor() as cur:
                 cur.execute(POSTGRES_SCHEMA)
+                cur.execute("ALTER TABLE search_cache ADD COLUMN IF NOT EXISTS hits INTEGER NOT NULL DEFAULT 1")
+                cur.execute("ALTER TABLE search_cache ADD COLUMN IF NOT EXISTS updated_at TEXT")
             self.conn.commit()
         else:
             if target != ":memory:":
@@ -79,6 +81,12 @@ class Database:
             self.conn = sqlite3.connect(target, check_same_thread=False)
             self.conn.row_factory = sqlite3.Row
             self.conn.executescript(SQLITE_SCHEMA)
+            cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(search_cache)").fetchall()}
+            if "hits" not in cols:
+                self.conn.execute("ALTER TABLE search_cache ADD COLUMN hits INTEGER NOT NULL DEFAULT 1")
+            if "updated_at" not in cols:
+                self.conn.execute("ALTER TABLE search_cache ADD COLUMN updated_at TEXT")
+            self.conn.commit()
 
     def _sql(self, query: str) -> str:
         return query.replace("?", "%s") if self.backend == "postgres" else query
@@ -269,27 +277,137 @@ class Database:
             "series": [{"day": r["day"], "price": float(r["price"])} for r in rows],
         }
 
+    def history_by_urls(self, urls: list[str]) -> list[dict]:
+        """Devuelve series históricas para una lista de URLs de productos."""
+        clean = [u for u in dict.fromkeys(urls) if u]
+        if not clean:
+            return []
+        placeholders = ",".join("?" for _ in clean)
+        products = self._fetchall(
+            f"SELECT id, store, name, url FROM products WHERE url IN ({placeholders})",
+            tuple(clean),
+        )
+        if not products:
+            return []
+        pids = [p["id"] for p in products]
+        p_ph = ",".join("?" for _ in pids)
+        rows = self._fetchall(
+            f"SELECT product_id, day, price, currency FROM prices "
+            f"WHERE product_id IN ({p_ph}) ORDER BY product_id, day",
+            tuple(pids),
+        )
+        by_pid: dict[int, list[Any]] = {}
+        for r in rows:
+            by_pid.setdefault(r["product_id"], []).append(r)
+
+        out = []
+        for p in products:
+            prows = by_pid.get(p["id"], [])
+            if prows:
+                out.append({
+                    "store": p["store"],
+                    "name": p["name"],
+                    "url": p["url"],
+                    "currency": prows[-1]["currency"],
+                    "series": [{"day": r["day"], "price": float(r["price"])} for r in prows],
+                })
+        return out
+
     def get_daily_search(self, query_norm: str, day: str) -> dict | None:
         """Devuelve el resultado cacheado solo si corresponde al día actual."""
         row = self._fetchone(
             "SELECT payload FROM search_cache WHERE query_norm=? AND day=?",
             (query_norm, day),
         )
-        return json.loads(row["payload"]) if row else None
+        if not row:
+            return None
+        with self.conn:
+            if self.backend == "postgres":
+                with self.conn.cursor() as cur:
+                    cur.execute("UPDATE search_cache SET hits = hits + 1 WHERE query_norm=%s", (query_norm,))
+            else:
+                self.conn.execute("UPDATE search_cache SET hits = hits + 1 WHERE query_norm=?", (query_norm,))
+        return json.loads(row["payload"])
 
     def save_daily_search(self, query_norm: str, day: str, payload: dict) -> None:
         """Guarda/reemplaza el resultado cacheado de la búsqueda para la fecha dada."""
+        from datetime import datetime, timezone
+
         raw = json.dumps(payload, ensure_ascii=False)
+        now = datetime.now(timezone.utc).isoformat()
         with self.conn:
             if self.backend == "postgres":
                 with self.conn.cursor() as cur:
                     cur.execute(
-                        "INSERT INTO search_cache(query_norm,day,payload) VALUES(%s,%s,%s) "
-                        "ON CONFLICT(query_norm) DO UPDATE SET day=excluded.day, payload=excluded.payload",
-                        (query_norm, day, raw),
+                        "INSERT INTO search_cache(query_norm,day,payload,hits,updated_at) VALUES(%s,%s,%s,1,%s) "
+                        "ON CONFLICT(query_norm) DO UPDATE SET day=excluded.day, payload=excluded.payload, "
+                        "hits=search_cache.hits + 1, updated_at=excluded.updated_at",
+                        (query_norm, day, raw, now),
                     )
             else:
                 self.conn.execute(
-                    "INSERT OR REPLACE INTO search_cache(query_norm,day,payload) VALUES(?,?,?)",
-                    (query_norm, day, raw),
+                    "INSERT INTO search_cache(query_norm,day,payload,hits,updated_at) VALUES(?,?,?,1,?) "
+                    "ON CONFLICT(query_norm) DO UPDATE SET day=excluded.day, payload=excluded.payload, "
+                    "hits=search_cache.hits + 1, updated_at=excluded.updated_at",
+                    (query_norm, day, raw, now),
                 )
+
+    def recent_searches(self, limit: int = 8) -> list[dict]:
+        """Devuelve las últimas búsquedas / tendencias ordenadas por recencia y frecuencia."""
+        rows = self._fetchall(
+            "SELECT query_norm, day, payload, hits, updated_at FROM search_cache "
+            "ORDER BY COALESCE(updated_at, day) DESC, hits DESC LIMIT ?",
+            (limit,),
+        )
+        out: list[dict] = []
+        for r in rows:
+            try:
+                data = json.loads(r["payload"])
+                q_info = data.get("query") or {}
+                raw_q = q_info.get("raw") or r["query_norm"]
+                out.append({
+                    "query": raw_q,
+                    "core_query": q_info.get("core_query") or r["query_norm"],
+                    "total": data.get("total", 0),
+                    "day": r["day"],
+                    "hits": r["hits"],
+                })
+            except (json.JSONDecodeError, TypeError):
+                pass
+        return out
+
+    def suggest_candidates(self, query: str, limit: int = 120) -> list[str]:
+        """Devuelve nombres de productos y búsquedas previas como candidatos para autocompletado."""
+        seen: set[str] = set()
+        out: list[str] = []
+
+        def _add(text: str | None) -> None:
+            clean = (text or "").strip()
+            key = clean.lower()
+            if clean and key not in seen:
+                seen.add(key)
+                out.append(clean)
+
+        tokens = [t.lower() for t in query.strip().split() if len(t) >= 2]
+        if tokens:
+            like_clauses = " OR ".join("LOWER(name) LIKE ?" for _ in tokens)
+            like_params = tuple(f"%{t}%" for t in tokens)
+            rows = self._fetchall(
+                f"SELECT DISTINCT name FROM products WHERE {like_clauses} LIMIT ?",
+                (*like_params, limit),
+            )
+            for r in rows:
+                _add(r["name"])
+
+        for item in self.recent_searches(limit=20):
+            _add(item.get("query"))
+
+        if len(out) < limit:
+            extra_rows = self._fetchall(
+                "SELECT DISTINCT name FROM products ORDER BY id DESC LIMIT ?",
+                (limit - len(out),),
+            )
+            for r in extra_rows:
+                _add(r["name"])
+
+        return out[:limit]

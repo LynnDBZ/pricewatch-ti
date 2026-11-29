@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
 
 from ...core.config import Settings
 from ...core.storage import Database
 from ...services import analyze, template_summary
 
 router = APIRouter(prefix="/api")
+
+
+class HistoryLookup(BaseModel):
+    urls: list[str]
 
 
 @router.get("/drops")
@@ -48,3 +53,9 @@ async def get_product_detail(request: Request, product_id: int) -> dict:
     if not product:
         raise HTTPException(status_code=404, detail="Producto no encontrado")
     return product
+
+
+@router.post("/products/history")
+async def get_products_history(request: Request, body: HistoryLookup) -> dict:
+    d: Database = request.app.state.db
+    return {"series": d.history_by_urls(body.urls[:30])}

@@ -1,29 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Cpu, LayoutGrid, List, X } from "lucide-react";
+import Link from "next/link";
+import { ArrowUpRight, Cpu, LayoutGrid, List, TrendingUp, X } from "lucide-react";
 import {
   API_URL,
   LiveMatchItem,
   MatchTier,
   ParsedQueryInfo,
+  ProductGroup,
   StoreStat,
   formatPrice,
 } from "@/lib/types";
 
 interface SearchPanelProps {
-  externalQuery: { text: string; nonce: number } | null;
+  externalQuery: { text: string; category: string; nonce: number } | null;
+  activeCategory: string;
+  onCategoryChange: (cat: string) => void;
   onQuickQuery: (q: string) => void;
 }
 
-interface ProductGroup {
-  key: string;
-  primary: LiveMatchItem;
-  offers: LiveMatchItem[]; // ordenadas de menor a mayor precio
-  bestPrice: number;
-  maxPrice: number;
-  bestScore: number;
-  bestTier: MatchTier;
+interface RecentSearch {
+  query: string;
+  core_query: string;
+  total: number;
+  day: string;
+  hits: number;
 }
 
 const TIER_LABEL: Record<MatchTier, string> = {
@@ -34,9 +36,23 @@ const TIER_LABEL: Record<MatchTier, string> = {
 
 const TIER_STYLE: Record<MatchTier, string> = {
   exact: "text-emerald-700 bg-emerald-50 border-emerald-200",
-  similar: "text-zinc-700 bg-zinc-100 border-zinc-200",
-  related: "text-zinc-500 bg-white border-zinc-200",
+  similar: "text-amber-700 bg-amber-50 border-amber-200",
+  related: "text-slate-600 bg-slate-100 border-slate-200",
 };
+
+function storeTagClass(store: string): string {
+  const s = store.toLowerCase();
+  if (s.includes("promart")) return "bg-orange-50 text-orange-700 border-orange-200";
+  if (s.includes("oechsle")) return "bg-rose-50 text-rose-700 border-rose-200";
+  if (s.includes("coolbox")) return "bg-indigo-50 text-indigo-700 border-indigo-200";
+  if (s.includes("plazavea")) return "bg-red-50 text-red-700 border-red-200";
+  if (s.includes("metro")) return "bg-amber-50 text-amber-800 border-amber-200";
+  if (s.includes("wong")) return "bg-red-50 text-red-800 border-red-200";
+  if (s.includes("shopstar")) return "bg-violet-50 text-violet-700 border-violet-200";
+  if (s.includes("falabella")) return "bg-lime-50 text-lime-800 border-lime-200";
+  if (s.includes("ripley")) return "bg-purple-50 text-purple-700 border-purple-200";
+  return "bg-slate-100 text-slate-700 border-slate-200";
+}
 
 function normToken(s: string | null | undefined): string {
   if (!s) return "";
@@ -113,7 +129,15 @@ function groupProducts(items: LiveMatchItem[]): ProductGroup[] {
 
   const groups: ProductGroup[] = [];
   for (const [key, rawOffers] of map.entries()) {
-    const offers = [...rawOffers].sort((a, b) => a.price - b.price);
+    // Quedarnos con la oferta más barata por cada tienda para evitar duplicados de marketplace
+    const byStore = new Map<string, LiveMatchItem>();
+    for (const o of rawOffers) {
+      const prev = byStore.get(o.store);
+      if (!prev || o.price < prev.price) {
+        byStore.set(o.store, o);
+      }
+    }
+    const offers = Array.from(byStore.values()).sort((a, b) => a.price - b.price);
     const bestTierItem = [...offers].sort(
       (a, b) => tierOrder[a.match_tier] - tierOrder[b.match_tier] || b.score - a.score
     )[0];
@@ -136,7 +160,27 @@ function groupProducts(items: LiveMatchItem[]): ProductGroup[] {
   return groups;
 }
 
-export function SearchPanel({ externalQuery }: SearchPanelProps) {
+function discountPct(fromPrice: number | null | undefined, toPrice: number): number | null {
+  if (!fromPrice || fromPrice <= toPrice) return null;
+  return Math.round(((fromPrice - toPrice) / fromPrice) * 100);
+}
+
+function saveProductGroup(group: ProductGroup): string {
+  const encoded = encodeURIComponent(group.key);
+  try {
+    localStorage.setItem(`pricewatch:product:${encoded}`, JSON.stringify(group));
+  } catch {
+    // Ignorar si el almacenamiento está lleno o bloqueado
+  }
+  return `/producto?key=${encoded}`;
+}
+
+export function SearchPanel({
+  externalQuery,
+  activeCategory,
+  onCategoryChange,
+  onQuickQuery,
+}: SearchPanelProps) {
   const [loading, setLoading] = useState(false);
   const [parsed, setParsed] = useState<ParsedQueryInfo | null>(null);
   const [pendingStores, setPendingStores] = useState<string[]>([]);
@@ -145,15 +189,27 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
   const [fromCache, setFromCache] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
+  const [recentSearches, setRecentSearches] = useState<RecentSearch[]>([]);
 
   const [tierFilter, setTierFilter] = useState<"all" | MatchTier>("all");
   const [storeFilter, setStoreFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<"relevance" | "price_asc">("relevance");
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("grid");
 
   const esRef = useRef<EventSource | null>(null);
 
-  const runSearch = useCallback((queryText: string) => {
+  const loadRecent = useCallback(() => {
+    fetch(`${API_URL}/api/search/recent?limit=8`)
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => setRecentSearches(d.items || []))
+      .catch(() => setRecentSearches([]));
+  }, []);
+
+  useEffect(() => {
+    loadRecent();
+  }, [loadRecent]);
+
+  const runSearch = useCallback((queryText: string, category: string) => {
     const q = queryText.trim();
     if (q.length < 2) return;
 
@@ -166,8 +222,13 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
     setParsed(null);
     setFromCache(false);
     setSelectedGroupKey(null);
+    setTierFilter("all");
+    setStoreFilter("all");
 
-    const url = `${API_URL}/api/search/stream?q=${encodeURIComponent(q)}`;
+    const params = new URLSearchParams({ q });
+    if (category && category !== "all") params.set("category", category);
+
+    const url = `${API_URL}/api/search/stream?${params.toString()}`;
     const es = new EventSource(url);
     esRef.current = es;
 
@@ -218,18 +279,20 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
       setLoading(false);
       setPendingStores([]);
       es.close();
+      loadRecent();
     });
 
     es.onerror = async () => {
       es.close();
       try {
-        const res = await fetch(`${API_URL}/api/search?q=${encodeURIComponent(q)}`);
+        const res = await fetch(`${API_URL}/api/search?${params.toString()}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         setParsed(data.query);
         setStoreStats(data.stores || []);
         setItems(data.items || []);
         setFromCache(Boolean(data.cached));
+        loadRecent();
       } catch (err) {
         setErrorMsg(
           err instanceof Error
@@ -241,11 +304,11 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
         setPendingStores([]);
       }
     };
-  }, []);
+  }, [loadRecent]);
 
   useEffect(() => {
     if (externalQuery) {
-      runSearch(externalQuery.text);
+      runSearch(externalQuery.text, externalQuery.category);
     }
   }, [externalQuery, runSearch]);
 
@@ -262,6 +325,14 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
     const list = groupedAll.filter((g) => {
       if (tierFilter !== "all" && g.bestTier !== tierFilter) return false;
       if (storeFilter !== "all" && !g.offers.some((o) => o.store === storeFilter)) return false;
+      if (activeCategory && activeCategory !== "all") {
+        const cat = g.primary.specs?.category || "producto";
+        if (activeCategory === "componentes") {
+          if (cat !== "motherboard" && cat !== "gpu") return false;
+        } else if (cat !== activeCategory && cat !== "producto") {
+          return false;
+        }
+      }
       return true;
     });
     return [...list].sort((a, b) => {
@@ -271,7 +342,7 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
       if (b.bestScore !== a.bestScore) return b.bestScore - a.bestScore;
       return a.bestPrice - b.bestPrice;
     });
-  }, [groupedAll, tierFilter, storeFilter, sortBy]);
+  }, [groupedAll, tierFilter, storeFilter, activeCategory, sortBy]);
 
   const selectedGroup = useMemo(
     () => groupedAll.find((g) => g.key === selectedGroupKey) || null,
@@ -297,16 +368,45 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
 
   return (
     <div className="space-y-4">
-      {/* Estado inicial sobrio */}
+      {/* Pantalla principal: Últimas búsquedas / Tendencias */}
       {!parsed && !loading && items.length === 0 && (
-        <div className="rounded-lg border border-zinc-200 bg-white px-6 py-12 text-center">
-          <p className="text-sm font-medium text-zinc-900">
-            Ingresa un modelo o ficha técnica para consultar precios en vivo.
-          </p>
-          <p className="mt-1 text-xs text-zinc-500">
-            Las coincidencias idénticas entre tiendas se unifican en una sola ficha para comparar
-            precios al instante.
-          </p>
+        <div className="space-y-4">
+          <div className="rounded-lg border border-gray-200 bg-white p-6">
+            <div className="flex items-center gap-2 font-mono text-xs font-semibold tracking-wider text-gray-500 uppercase">
+              <TrendingUp className="h-4 w-4 text-teal-700" />
+              Últimas búsquedas y tendencias
+            </div>
+
+            {recentSearches.length === 0 ? (
+              <p className="mt-4 text-xs text-gray-500">
+                Aún no hay búsquedas guardadas hoy. Realiza una consulta arriba o elige una
+                categoría para comenzar.
+              </p>
+            ) : (
+              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {recentSearches.map((r) => (
+                  <button
+                    key={r.query}
+                    type="button"
+                    onClick={() => onQuickQuery(r.query)}
+                    className="flex flex-col justify-between rounded-lg border border-gray-200 bg-gray-50/50 p-3.5 text-left transition hover:border-teal-600 hover:bg-white"
+                  >
+                    <span className="line-clamp-2 text-xs font-semibold text-gray-900">
+                      {r.query}
+                    </span>
+                    <div className="mt-2 flex items-center justify-between font-mono text-[10px] text-gray-500">
+                      <span>{r.total} resultados</span>
+                      {r.hits > 1 && (
+                        <span className="rounded bg-teal-50 px-1.5 py-0.5 font-semibold text-teal-800">
+                          {r.hits} consultas
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -316,18 +416,18 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
           {parsed && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-zinc-500">Núcleo:</span>
-                <span className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono font-medium text-zinc-900">
+                <span className="text-gray-500">Núcleo:</span>
+                <span className="rounded border border-teal-200 bg-teal-50 px-2 py-0.5 font-mono font-medium text-teal-800">
                   {parsed.core_query}
                 </span>
                 {parsed.specs.length > 0 && (
-                  <span className="font-mono text-[11px] text-zinc-500">
+                  <span className="font-mono text-[11px] text-gray-500">
                     [{parsed.specs.join(" · ")}]
                   </span>
                 )}
               </div>
               {fromCache && (
-                <span className="font-mono text-[11px] font-medium text-emerald-700">
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-mono text-[11px] font-medium text-emerald-700">
                   ● caché del día
                 </span>
               )}
@@ -430,8 +530,8 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
                 title="Lista técnica"
                 className={`rounded px-2 py-1 ${
                   viewMode === "list"
-                    ? "bg-zinc-950 text-white"
-                    : "text-zinc-500 hover:text-zinc-900"
+                    ? "bg-teal-700 text-white"
+                    : "text-gray-500 hover:text-gray-900"
                 }`}
               >
                 <List className="h-3.5 w-3.5" />
@@ -442,8 +542,8 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
                 title="Grilla"
                 className={`rounded px-2 py-1 ${
                   viewMode === "grid"
-                    ? "bg-zinc-950 text-white"
-                    : "text-zinc-500 hover:text-zinc-900"
+                    ? "bg-teal-700 text-white"
+                    : "text-gray-500 hover:text-gray-900"
                 }`}
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
@@ -456,6 +556,25 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
       {errorMsg && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
           {errorMsg}
+        </div>
+      )}
+
+      {groupedAll.length > 0 && filteredGroups.length === 0 && (
+        <div className="rounded-lg border border-zinc-200 bg-white px-6 py-10 text-center">
+          <p className="text-sm font-medium text-zinc-900">
+            Ninguno de los {groupedAll.length} modelos coincide con el filtro seleccionado.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setTierFilter("all");
+              setStoreFilter("all");
+              onCategoryChange("all");
+            }}
+            className="mt-3 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:border-zinc-950"
+          >
+            Restablecer filtros
+          </button>
         </div>
       )}
 
@@ -497,7 +616,13 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-[11px] font-semibold text-zinc-900">
+                      <span
+                        className={`rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                          storeNames.length > 1
+                            ? "border-teal-200 bg-teal-50 text-teal-800"
+                            : storeTagClass(storeNames[0])
+                        }`}
+                      >
                         {storeNames.length > 1
                           ? `${storeNames.length} tiendas (${storeNames.join(", ")})`
                           : storeNames[0]}
@@ -523,12 +648,34 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
 
                 <div className="flex shrink-0 items-center justify-between gap-4 sm:justify-end">
                   <div className="text-right">
-                    <div className="font-mono text-base font-semibold text-zinc-950 tabular-nums">
-                      {g.offers.length > 1 && g.bestPrice < g.maxPrice ? "Desde " : ""}
-                      {formatPrice(best.currency, g.bestPrice)}
+                    {best.card_price && (
+                      <div className="flex items-center justify-end gap-1.5">
+                        <span className="rounded bg-rose-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700">
+                          {best.card_name || "Tarjeta"}
+                        </span>
+                        <span className="font-mono text-sm font-bold text-rose-700 tabular-nums">
+                          {formatPrice(best.currency, best.card_price)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-end gap-1.5">
+                      {discountPct(best.list_price, best.price) && (
+                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+                          -{discountPct(best.list_price, best.price)}%
+                        </span>
+                      )}
+                      <span className="font-mono text-base font-semibold text-teal-800 tabular-nums">
+                        {g.offers.length > 1 && g.bestPrice < g.maxPrice ? "Desde " : ""}
+                        {formatPrice(best.currency, g.bestPrice)}
+                      </span>
                     </div>
+                    {best.list_price && (
+                      <div className="font-mono text-[11px] text-gray-400 line-through tabular-nums">
+                        Antes {formatPrice(best.currency, best.list_price)}
+                      </div>
+                    )}
                     {g.offers.length > 1 && (
-                      <div className="font-mono text-[10px] text-zinc-400">
+                      <div className="font-mono text-[10px] text-emerald-700">
                         mejor en {best.store}
                       </div>
                     )}
@@ -538,19 +685,18 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
                     <button
                       type="button"
                       onClick={() => setSelectedGroupKey(g.key)}
-                      className="rounded-md border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-400 hover:text-zinc-950"
+                      className="rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 transition hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800"
                     >
                       {g.offers.length > 1 ? `Ver precios (${g.offers.length})` : "Ficha"}
                     </button>
-                    <a
-                      href={best.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-md bg-zinc-950 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-zinc-800"
+                    <Link
+                      href={`/producto?key=${encodeURIComponent(g.key)}`}
+                      onClick={() => saveProductGroup(g)}
+                      className="inline-flex items-center gap-1 rounded-md bg-teal-700 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-teal-800"
                     >
                       Abrir
                       <ArrowUpRight className="h-3.5 w-3.5" />
-                    </a>
+                    </Link>
                   </div>
                 </div>
               </div>
@@ -570,11 +716,17 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
             return (
               <article
                 key={g.key}
-                className="flex flex-col justify-between rounded-lg border border-zinc-200 bg-white p-4 transition hover:border-zinc-400"
+                className="flex flex-col justify-between rounded-lg border border-gray-200 bg-white p-4 transition hover:border-teal-400"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-mono text-[11px] font-semibold text-zinc-900">
+                    <span
+                      className={`truncate rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                        storeNames.length > 1
+                          ? "border-teal-200 bg-teal-50 text-teal-800"
+                          : storeTagClass(storeNames[0])
+                      }`}
+                    >
                       {storeNames.length > 1
                         ? `${storeNames.length} tiendas`
                         : storeNames[0]}
@@ -588,7 +740,7 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
                     </span>
                   </div>
 
-                  <div className="my-3 flex h-32 items-center justify-center rounded-md border border-zinc-100 bg-white p-2">
+                  <div className="my-3 flex h-32 items-center justify-center rounded-md border border-gray-100 bg-white p-2">
                     {it.image ? (
                       <img
                         src={it.image}
@@ -597,28 +749,50 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
                         loading="lazy"
                       />
                     ) : (
-                      <Cpu className="h-8 w-8 text-zinc-300" />
+                      <Cpu className="h-8 w-8 text-gray-300" />
                     )}
                   </div>
 
-                  <h3 className="line-clamp-2 min-h-[2.5rem] text-sm font-medium text-zinc-950">
+                  <h3 className="line-clamp-2 min-h-[2.5rem] text-sm font-medium text-gray-900">
                     {it.name}
                   </h3>
 
-                  <div className="mt-2 flex items-baseline gap-2">
-                    <span className="font-mono text-lg font-semibold text-zinc-950 tabular-nums">
-                      {g.offers.length > 1 && g.bestPrice < g.maxPrice ? "Desde " : ""}
-                      {formatPrice(best.currency, g.bestPrice)}
-                    </span>
-                    {g.offers.length > 1 && (
-                      <span className="font-mono text-[11px] text-zinc-400">
-                        en {best.store}
+                  <div className="mt-2 space-y-1">
+                    {best.card_price && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded bg-rose-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-700">
+                          {best.card_name || "Tarjeta"}
+                        </span>
+                        <span className="font-mono text-sm font-bold text-rose-700 tabular-nums">
+                          {formatPrice(best.currency, best.card_price)}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <span className="font-mono text-lg font-semibold text-teal-800 tabular-nums">
+                        {g.offers.length > 1 && g.bestPrice < g.maxPrice ? "Desde " : ""}
+                        {formatPrice(best.currency, g.bestPrice)}
                       </span>
+                      {discountPct(best.list_price, best.price) && (
+                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+                          -{discountPct(best.list_price, best.price)}%
+                        </span>
+                      )}
+                      {g.offers.length > 1 && (
+                        <span className="font-mono text-[11px] font-medium text-emerald-700">
+                          en {best.store}
+                        </span>
+                      )}
+                    </div>
+                    {best.list_price && (
+                      <div className="font-mono text-[11px] text-gray-400 line-through tabular-nums">
+                        Antes {formatPrice(best.currency, best.list_price)}
+                      </div>
                     )}
                   </div>
 
                   {it.specs && (it.specs.cpu || it.specs.gpu || it.specs.ram || it.specs.storage) && (
-                    <p className="mt-2 line-clamp-2 font-mono text-[11px] text-zinc-500">
+                    <p className="mt-2 line-clamp-2 font-mono text-[11px] text-gray-500">
                       {[it.specs.cpu, it.specs.gpu, it.specs.ram, it.specs.storage]
                         .filter(Boolean)
                         .join(" · ")}
@@ -626,25 +800,24 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
                   )}
                 </div>
 
-                <div className="mt-4 flex items-center justify-between gap-2 border-t border-zinc-100 pt-3">
+                <div className="mt-4 flex items-center justify-between gap-2 border-t border-gray-100 pt-3">
                   <button
                     type="button"
                     onClick={() => setSelectedGroupKey(g.key)}
-                    className="text-xs font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-4 hover:text-zinc-950"
+                    className="text-xs font-medium text-teal-800 underline decoration-teal-200 underline-offset-4 hover:decoration-teal-800"
                   >
                     {g.offers.length > 1
                       ? `Comparar ${g.offers.length} tiendas`
                       : "Ver ficha técnica"}
                   </button>
-                  <a
-                    href={best.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded-md bg-zinc-950 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
+                  <Link
+                    href={`/producto?key=${encodeURIComponent(g.key)}`}
+                    onClick={() => saveProductGroup(g)}
+                    className="inline-flex items-center gap-1 rounded-md bg-teal-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-800"
                   >
                     Abrir
                     <ArrowUpRight className="h-3.5 w-3.5" />
-                  </a>
+                  </Link>
                 </div>
               </article>
             );
@@ -724,9 +897,21 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
                       </div>
 
                       <div className="flex shrink-0 items-center gap-3">
-                        <span className="font-mono font-semibold text-zinc-950 tabular-nums">
-                          {formatPrice(offer.currency, offer.price)}
-                        </span>
+                        <div className="text-right">
+                          {offer.card_price && (
+                            <div className="font-mono text-[11px] font-semibold text-rose-700 tabular-nums">
+                              {offer.card_name || "Tarjeta"}: {formatPrice(offer.currency, offer.card_price)}
+                            </div>
+                          )}
+                          <div className="font-mono font-semibold text-zinc-950 tabular-nums">
+                            {formatPrice(offer.currency, offer.price)}
+                          </div>
+                          {offer.list_price && (
+                            <div className="font-mono text-[10px] text-gray-400 line-through tabular-nums">
+                              Antes {formatPrice(offer.currency, offer.list_price)}
+                            </div>
+                          )}
+                        </div>
                         <a
                           href={offer.url}
                           target="_blank"
@@ -790,12 +975,12 @@ export function SearchPanel({ externalQuery }: SearchPanelProps) {
               )}
             </div>
 
-            <div className="mt-6 border-t border-zinc-200 pt-4">
+            <div className="mt-6 border-t border-gray-200 pt-4">
               <a
                 href={selectedGroup.offers[0].url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-zinc-950 px-4 py-2.5 text-xs font-medium text-white hover:bg-zinc-800"
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2.5 text-xs font-medium text-white hover:bg-teal-800"
               >
                 Abrir mejor oferta ({selectedGroup.offers[0].store})
                 <ArrowUpRight className="h-3.5 w-3.5" />
