@@ -14,7 +14,14 @@ from ...core.config import Settings, StoreCfg
 from ...core.models import Item
 from ...core.storage import Database
 from ...scrapers import AsyncScraper
-from ...services import ParsedQuery, build_suggestions, organize_specs_ai, parse_query, rank_items
+from ...services import (
+    ParsedQuery,
+    build_suggestions,
+    organize_specs_ai,
+    parse_query_hybrid,
+    rank_items,
+)
+from ...services.specs import RETAIL_DEPARTMENTS, detect_department
 from ..serializers import serialize_match, serialize_parsed, sse_event
 
 router = APIRouter(prefix="/api")
@@ -95,7 +102,11 @@ async def _apply_ai_specs(
         ai_spec = ai_map.get(it["url"])
         if ai_spec:
             cat = ai_spec.get("category", "producto")
-            if parsed.target_category in ("laptop", "celular") and cat not in (parsed.target_category, "producto", "otro"):
+            if parsed.target_category in RETAIL_DEPARTMENTS:
+                dept = detect_department(f"{it['name']} {cat}")
+                if dept != "otros" and dept != parsed.target_category:
+                    continue
+            elif parsed.target_category in ("laptop", "celular") and cat not in (parsed.target_category, "producto", "otro"):
                 continue
             it = {**it, "specs": ai_spec}
         it.pop("raw_specs", None)
@@ -136,15 +147,16 @@ async def live_search(
     request: Request,
     q: str = Query(..., min_length=2, max_length=160),
     category: str | None = Query(default=None),
+    offset: int = Query(default=0, ge=0, le=500),
 ) -> dict:
     await _check_rate_limit(request)
     st: Settings = request.app.state.settings
     db: Database = request.app.state.db
     c: CacheBackend = request.app.state.cache
     cat_norm = (category or "all").strip().lower()
-    parsed = parse_query(q, category=cat_norm)
+    parsed = await parse_query_hybrid(q, st.model, cache=c, category=cat_norm)
     day = _today_lima()
-    cache_id = f"{cat_norm}:{parsed.normalized}"
+    cache_id = f"{cat_norm}:{parsed.normalized}" if offset == 0 else f"{cat_norm}:{parsed.normalized}:off{offset}"
 
     cached = await _get_cached_today(c, db, cache_id, day)
     if cached is not None:
@@ -155,9 +167,11 @@ async def live_search(
     all_items: list[Item] = []
     store_stats: list[dict] = []
 
-    stream_kwargs = {"timeout": st.search_timeout}
-    if st.serper_api_key:
+    stream_kwargs: dict = {"timeout": st.search_timeout}
+    if st.serper_api_key and offset == 0:
         stream_kwargs["serper_api_key"] = st.serper_api_key
+    if offset > 0:
+        stream_kwargs["offset"] = offset
 
     async for res in sc.search_all_stream(configured, parsed, **stream_kwargs):
         all_items.extend(res.items)
@@ -172,10 +186,13 @@ async def live_search(
     ranked = rank_items(all_items, parsed)
     serialized = [serialize_match(m) for m in ranked]
     serialized, ai_used = await _apply_ai_specs(serialized, parsed, st, c)
+    has_more = any(s["count"] >= 20 for s in store_stats) and offset < 250
 
     payload = {
         "query": serialize_parsed(parsed),
         "date": day,
+        "offset": offset,
+        "has_more": has_more,
         "cached": False,
         "ai_organized": ai_used,
         "total": len(serialized),
@@ -191,6 +208,7 @@ async def live_search_stream(
     request: Request,
     q: str = Query(..., min_length=2, max_length=160),
     category: str | None = Query(default=None),
+    offset: int = Query(default=0, ge=0, le=500),
 ) -> StreamingResponse:
     await _check_rate_limit(request)
     st: Settings = request.app.state.settings
@@ -199,13 +217,13 @@ async def live_search_stream(
     sc: AsyncScraper = request.app.state.scraper
     configured: list[StoreCfg] = request.app.state.stores
     cat_norm = (category or "all").strip().lower()
-    parsed = parse_query(q, category=cat_norm)
+    parsed = await parse_query_hybrid(q, st.model, cache=c, category=cat_norm)
     day = _today_lima()
-    cache_id = f"{cat_norm}:{parsed.normalized}"
+    cache_id = f"{cat_norm}:{parsed.normalized}" if offset == 0 else f"{cat_norm}:{parsed.normalized}:off{offset}"
 
     async def event_gen() -> AsyncIterator[str]:
         live_names = [s.name for s in configured if s.type == "vtex_api" or s.search_url]
-        if st.serper_api_key:
+        if st.serper_api_key and offset == 0:
             live_names.append("Google Shopping (PE)")
         yield sse_event("parsed", {
             "query": serialize_parsed(parsed),
@@ -215,20 +233,27 @@ async def live_search_stream(
         cached = await _get_cached_today(c, db, cache_id, day)
         if cached is not None:
             yield sse_event("cached", {**cached, "cached": True})
-            yield sse_event("done", {"cached": True, "total": cached.get("total", 0)})
+            yield sse_event(
+                "done",
+                {"cached": True, "total": cached.get("total", 0), "has_more": bool(cached.get("has_more"))},
+            )
             return
 
         all_items: list[Item] = []
+        raw_counts: list[int] = []
         store_stats: list[dict] = []
 
-        stream_kwargs = {"timeout": st.search_timeout}
-        if st.serper_api_key:
+        stream_kwargs: dict = {"timeout": st.search_timeout}
+        if st.serper_api_key and offset == 0:
             stream_kwargs["serper_api_key"] = st.serper_api_key
+        if offset > 0:
+            stream_kwargs["offset"] = offset
 
         async for res in sc.search_all_stream(configured, parsed, **stream_kwargs):
             if await request.is_disconnected():
                 return
             all_items.extend(res.items)
+            raw_counts.append(len(res.items))
             ranked_store = rank_items(res.items, parsed)
             stat = {
                 "store": res.store,
@@ -249,9 +274,12 @@ async def live_search_stream(
         if ai_used and not await request.is_disconnected():
             yield sse_event("ai_organized", {"items": serialized})
 
+        has_more = any(cnt >= 20 for cnt in raw_counts) and offset < 250
         payload = {
             "query": serialize_parsed(parsed),
             "date": day,
+            "offset": offset,
+            "has_more": has_more,
             "cached": False,
             "ai_organized": ai_used,
             "total": len(serialized),
@@ -259,7 +287,7 @@ async def live_search_stream(
             "items": serialized,
         }
         await _persist_search_results(c, db, cache_id, day, payload, serialized, st.cache_ttl_sec)
-        yield sse_event("done", {"cached": False, "total": len(serialized)})
+        yield sse_event("done", {"cached": False, "total": len(serialized), "has_more": has_more})
 
     return StreamingResponse(
         event_gen(),

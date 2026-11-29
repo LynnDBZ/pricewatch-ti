@@ -6,9 +6,9 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
 const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
 
 export const metadata: Metadata = {
-  title: "PriceWatch PE — Índice de Precios Tecnológicos",
+  title: "PriceWatch PE — Comparador de Precios en Perú",
   description:
-    "Consultas rápidas de precios y fichas técnicas en tiendas de tecnología del Perú.",
+    "Consultas rápidas de precios, historial y fichas técnicas en tiendas retail del Perú.",
 };
 
 export default function RootLayout({
@@ -18,7 +18,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es" className={`${inter.variable} ${mono.variable}`}>
-      <body className="min-h-screen bg-[#fafafa] font-sans text-zinc-950 antialiased selection:bg-zinc-900 selection:text-white">
+      <body className="min-h-screen bg-[#f7f8fa] font-sans text-gray-900 antialiased selection:bg-teal-700 selection:text-white">
         {children}
       </body>
     </html>

@@ -15,22 +15,24 @@ SERPER_SHOPPING_URL = "https://google.serper.dev/shopping"
 
 def _normalize_store_name(source: str) -> str:
     s = (source or "").strip()
+    if not s:
+        return "Google Shopping (PE)"
     low = s.lower()
-    if "falabella" in low:
-        return "Falabella (Shopping)"
-    if "ripley" in low:
-        return "Ripley (Shopping)"
-    if "hiraoka" in low:
-        return "Hiraoka (Shopping)"
-    if "mercado libre" in low or "mercadolibre" in low:
-        return "MercadoLibre (Shopping)"
-    if "sodimac" in low:
-        return "Sodimac (Shopping)"
-    if "efe" in low:
-        return "Efe (Shopping)"
-    if "curacao" in low:
-        return "La Curacao (Shopping)"
-    return f"{s} (Shopping)" if s else "Google Shopping (PE)"
+    aliases = (
+        ("falabella", "Falabella"),
+        ("ripley", "Ripley"),
+        ("hiraoka", "Hiraoka"),
+        ("mercado libre", "MercadoLibre"),
+        ("mercadolibre", "MercadoLibre"),
+        ("sodimac", "Sodimac"),
+        ("efe", "Efe"),
+        ("curacao", "La Curacao"),
+    )
+    for needle, label in aliases:
+        if needle in low:
+            return f"{label} (Shopping)"
+    clean = s.removeprefix("www.").removesuffix(".com.pe").removesuffix(".pe").removesuffix(".com")
+    return f"{clean or s} (Shopping)"
 
 
 def parse_serper_shopping(data: dict, currency: str = "PEN") -> list[Item]:

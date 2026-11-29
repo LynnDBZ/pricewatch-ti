@@ -1,8 +1,12 @@
 import asyncio
+import json
+from unittest.mock import patch
+
+import pytest
 
 from pricewatch.core.cache import CacheBackend
 from pricewatch.core.models import Item
-from pricewatch.services.matcher import parse_query, rank_items
+from pricewatch.services.matcher import parse_query, parse_query_hybrid, rank_items, score_item
 from pricewatch.services.specs import extract_specs_fast
 
 
@@ -73,3 +77,57 @@ def test_memory_cache_and_rate_limit():
         await c.close()
 
     asyncio.run(_run())
+
+
+def test_parse_query_keeps_model_number_for_smartwatch() -> None:
+    parsed = parse_query("SMARTWATCH XIAOMI REDMI WATCH 5")
+    assert "5" in parsed.core_tokens
+    watch5 = Item(store="Promart", name="Smartwatch Xiaomi Redmi Watch 5 Active Negro", url="https://ex.com/5", price=189.0)
+    watch6 = Item(store="Coolbox", name="Smartwatch Xiaomi Redmi Watch 6 Active Negro", url="https://ex.com/6", price=209.0)
+    watch6_atm = Item(store="Coolbox", name="Smartwatch Xiaomi Redmi Watch 6 2.07 GPS 5 ATM", url="https://ex.com/6a", price=399.0)
+    m5 = score_item(watch5, parsed)
+    m6 = score_item(watch6, parsed)
+    m6_atm = score_item(watch6_atm, parsed)
+    assert m5 is not None and m5.score == 100.0 and m5.match_tier == "exact"
+    assert m6 is not None and m6.score < 100.0 and m6.match_tier != "exact"
+    assert m6_atm is not None and m6_atm.score < 80.0 and m6_atm.match_tier != "exact"
+
+
+def test_parse_query_dynamic_specs_across_categories() -> None:
+    tv = parse_query("Televisor Samsung 65 pulgadas 4K Smart TV")
+    tv_labels = {s.label for s in tv.specs}
+    assert {"65 pulgadas", "4K", "SMART TV"} <= tv_labels
+
+    washer = parse_query("Lavadora Samsung 13 kg Inverter")
+    washer_labels = {s.label for s in washer.specs}
+    assert {"13KG", "INVERTER"} <= washer_labels
+
+
+@pytest.mark.asyncio
+async def test_parse_query_hybrid_refines_natural_language_with_cache(monkeypatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    cache = CacheBackend()
+    fake_json = json.dumps({
+        "core_query": "refrigeradora lg",
+        "specs": ["No Frost", "400 litros"],
+        "department": "electrohogar",
+    })
+
+    with patch("pricewatch.services.matcher._call_gemini_query_parse", return_value=fake_json) as mock_call:
+        pq1 = await parse_query_hybrid(
+            "quiero una refrigeradora barata lg no frost de 400 litros",
+            model="gemini-3.5-flash-lite",
+            cache=cache,
+        )
+        pq2 = await parse_query_hybrid(
+            "quiero una refrigeradora barata lg no frost de 400 litros",
+            model="gemini-3.5-flash-lite",
+            cache=cache,
+        )
+
+    assert mock_call.call_count == 1
+    assert pq1.core_query == "refrigeradora lg"
+    assert pq1.target_category == "electrohogar"
+    assert any("no frost" in s.label.lower() for s in pq1.specs)
+    assert pq2.core_query == pq1.core_query
+    await cache.close()

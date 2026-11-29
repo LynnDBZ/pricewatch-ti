@@ -69,6 +69,13 @@ def main() -> int:
     py = _venv_python()
     env = _build_env()
 
+    if not env.get("GEMINI_API_KEY", "").strip():
+        print(
+            "Error: GEMINI_API_KEY no está configurada en .env. "
+            "No se inicia la aplicación porque la extracción de características requiere Gemini."
+        )
+        return 1
+
     if args.scrape:
         return _run_cli(py, env, ["run"])
 

@@ -232,3 +232,22 @@ def test_recent_searches_and_category_filter():
         recent = client.get("/api/search/recent").json()["items"]
         assert len(recent) >= 1
         assert recent[0]["query"] == "ROG Strix"
+
+
+def test_build_search_url_pagination_for_vtex_and_html():
+    vtex_cfg = StoreCfg(name="Promart", start_url="https://www.promart.pe/tec/laptops", type="vtex_api")
+    assert build_search_url(vtex_cfg, "redmi watch 5", offset=0) == (
+        "https://www.promart.pe/api/catalog_system/pub/products/search?ft=redmi%20watch%205&_from=0&_to=24"
+    )
+    assert build_search_url(vtex_cfg, "redmi watch 5", offset=25) == (
+        "https://www.promart.pe/api/catalog_system/pub/products/search?ft=redmi%20watch%205&_from=25&_to=49"
+    )
+    assert build_search_url(vtex_cfg, "redmi watch 5", offset=2500) is None
+
+    html_cfg = StoreCfg(
+        name="Falabella",
+        start_url="https://www.falabella.com.pe/falabella-pe/category/cat40712/Laptops",
+        search_url="https://www.falabella.com.pe/falabella-pe/search?Ntt={query}",
+        type="next_falabella",
+    )
+    assert "page=2" in (build_search_url(html_cfg, "laptop", offset=25) or "")

@@ -2,23 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { ArrowRight } from "lucide-react";
-import { API_URL, HealthStatus } from "@/lib/types";
+import { API_URL, HealthStatus, RETAIL_CATEGORIES } from "@/lib/types";
 import { SearchPanel } from "@/components/SearchPanel";
 import { SearchAutocomplete } from "@/components/SearchAutocomplete";
 import { CatalogPanel } from "@/components/CatalogPanel";
 import { DropsPanel } from "@/components/DropsPanel";
 
 type Tab = "search" | "catalog" | "drops";
-
-const CATEGORIES = [
-  { id: "all", label: "Todas", defaultQuery: "" },
-  { id: "laptop", label: "Laptops", defaultQuery: "laptop" },
-  { id: "celular", label: "Celulares", defaultQuery: "celular" },
-  { id: "monitor", label: "Monitores", defaultQuery: "monitor" },
-  { id: "auriculares", label: "Audífonos", defaultQuery: "audifonos" },
-  { id: "accesorio", label: "Accesorios", defaultQuery: "teclado mouse" },
-  { id: "componentes", label: "Componentes", defaultQuery: "tarjeta de video" },
-] as const;
 
 export default function HomePage() {
   const [tab, setTab] = useState<Tab>("search");
@@ -40,7 +30,7 @@ export default function HomePage() {
 
   const triggerSearch = (q: string, cat = selectedCategory) => {
     const clean = q.trim();
-    const fallback = CATEGORIES.find((c) => c.id === cat)?.defaultQuery || "";
+    const fallback = RETAIL_CATEGORIES.find((c) => c.id === cat)?.defaultQuery || "";
     const finalQuery = clean.length >= 2 ? clean : fallback;
     if (finalQuery.length < 2) return;
     setTab("search");
@@ -54,7 +44,7 @@ export default function HomePage() {
     if (searchInput.trim().length >= 2) {
       triggerSearch(searchInput, catId);
     } else if (catId !== "all") {
-      const cat = CATEGORIES.find((c) => c.id === catId);
+      const cat = RETAIL_CATEGORIES.find((c) => c.id === catId);
       if (cat?.defaultQuery) {
         triggerSearch(cat.defaultQuery, catId);
       }
@@ -105,11 +95,28 @@ export default function HomePage() {
           </div>
 
           {health && (
-            <div className="hidden items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 font-mono text-[11px] text-emerald-800 sm:flex">
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-600" />
-              <span>
-                {health.stores_enabled} tiendas · {health.db_backend}
-              </span>
+            <div className="hidden items-center gap-2 sm:flex">
+              <div className="flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 font-mono text-[11px] text-emerald-800">
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                <span>
+                  {health.stores_enabled} tiendas · {health.db_backend}
+                </span>
+              </div>
+              <div
+                title={health.ai_status || ""}
+                className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] ${
+                  health.ai_enabled
+                    ? "border-teal-200 bg-teal-50 text-teal-800"
+                    : "border-amber-200 bg-amber-50 text-amber-800"
+                }`}
+              >
+                <span
+                  className={`inline-block h-1.5 w-1.5 rounded-full ${
+                    health.ai_enabled ? "bg-teal-600" : "bg-amber-500"
+                  }`}
+                />
+                <span>{health.ai_enabled ? "IA activa" : "IA inactiva"}</span>
+              </div>
             </div>
           )}
         </div>
@@ -122,7 +129,7 @@ export default function HomePage() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                triggerSearch(searchInput, selectedCategory);
+                triggerSearch(searchInput, "all");
               }}
               className="flex flex-col gap-2 sm:flex-row"
             >
@@ -130,9 +137,8 @@ export default function HomePage() {
                 value={searchInput}
                 category={selectedCategory}
                 onChange={setSearchInput}
-                onSelect={(text, catId) => {
-                  const nextCat = selectedCategory === "all" && catId ? catId : selectedCategory;
-                  triggerSearch(text, nextCat);
+                onSelect={(text) => {
+                  triggerSearch(text, "all");
                 }}
               />
 
@@ -148,7 +154,7 @@ export default function HomePage() {
             {/* Barra de categorías rápidas */}
             <div className="mt-3 flex flex-wrap items-center gap-1.5">
               <span className="mr-1 text-xs text-gray-500">Categorías:</span>
-              {CATEGORIES.map((c) => (
+              {RETAIL_CATEGORIES.map((c) => (
                 <button
                   key={c.id}
                   type="button"

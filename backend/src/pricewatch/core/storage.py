@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +65,7 @@ def _is_postgres(target: str) -> bool:
 class Database:
     def __init__(self, target: str = "data/pricewatch.db"):
         self.target = target
+        self._lock = threading.RLock()
         self.backend = "postgres" if _is_postgres(target) else "sqlite"
         if self.backend == "postgres":
             import psycopg
@@ -93,22 +95,25 @@ class Database:
 
     def _fetchall(self, query: str, params: tuple[Any, ...] = ()) -> list[Any]:
         q = self._sql(query)
-        if self.backend == "postgres":
-            with self.conn.cursor() as cur:
-                cur.execute(q, params)
-                return cur.fetchall()
-        return self.conn.execute(q, params).fetchall()
+        with self._lock:
+            if self.backend == "postgres":
+                with self.conn.cursor() as cur:
+                    cur.execute(q, params)
+                    return cur.fetchall()
+            return self.conn.execute(q, params).fetchall()
 
     def _fetchone(self, query: str, params: tuple[Any, ...] = ()) -> Any:
         q = self._sql(query)
-        if self.backend == "postgres":
-            with self.conn.cursor() as cur:
-                cur.execute(q, params)
-                return cur.fetchone()
-        return self.conn.execute(q, params).fetchone()
+        with self._lock:
+            if self.backend == "postgres":
+                with self.conn.cursor() as cur:
+                    cur.execute(q, params)
+                    return cur.fetchone()
+            return self.conn.execute(q, params).fetchone()
 
     def close(self) -> None:
-        self.conn.close()
+        with self._lock:
+            self.conn.close()
 
     def __enter__(self):
         return self
@@ -119,7 +124,7 @@ class Database:
     def save(self, items: list[Item], day: str) -> None:
         if not items:
             return
-        with self.conn:
+        with self._lock, self.conn:
             for it in items:
                 if self.backend == "postgres":
                     with self.conn.cursor() as cur:
@@ -335,7 +340,7 @@ class Database:
 
         raw = json.dumps(payload, ensure_ascii=False)
         now = datetime.now(timezone.utc).isoformat()
-        with self.conn:
+        with self._lock, self.conn:
             if self.backend == "postgres":
                 with self.conn.cursor() as cur:
                     cur.execute(
@@ -357,14 +362,19 @@ class Database:
         rows = self._fetchall(
             "SELECT query_norm, day, payload, hits, updated_at FROM search_cache "
             "ORDER BY COALESCE(updated_at, day) DESC, hits DESC LIMIT ?",
-            (limit,),
+            (limit * 3,),
         )
+        seen: set[str] = set()
         out: list[dict] = []
         for r in rows:
             try:
                 data = json.loads(r["payload"])
                 q_info = data.get("query") or {}
-                raw_q = q_info.get("raw") or r["query_norm"]
+                raw_q = (q_info.get("raw") or r["query_norm"]).strip()
+                key = raw_q.lower()
+                if not raw_q or key in seen:
+                    continue
+                seen.add(key)
                 out.append({
                     "query": raw_q,
                     "core_query": q_info.get("core_query") or r["query_norm"],
@@ -372,6 +382,8 @@ class Database:
                     "day": r["day"],
                     "hits": r["hits"],
                 })
+                if len(out) >= limit:
+                    break
             except (json.JSONDecodeError, TypeError):
                 pass
         return out

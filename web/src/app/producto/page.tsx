@@ -4,7 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Cpu } from "lucide-react";
-import { API_URL, PricePoint, ProductGroup, formatPrice } from "@/lib/types";
+import { API_URL, PricePoint, ProductGroup, formatPrice, getSpecEntries } from "@/lib/types";
 import { PriceChart } from "@/components/PriceChart";
 
 interface StoreHistory {
@@ -33,29 +33,62 @@ function ProductDetailInner() {
       setLoadingHistory(false);
       return;
     }
-    try {
-      const raw =
-        localStorage.getItem(`pricewatch:product:${encodeURIComponent(key)}`) ||
-        localStorage.getItem(`pricewatch:product:${key}`);
-      if (raw) {
-        const parsed: ProductGroup = JSON.parse(raw);
-        setGroup(parsed);
+
+    let cancelled = false;
+
+    const loadHistoryForGroup = async (parsed: ProductGroup) => {
+      if (cancelled) return;
+      setGroup(parsed);
+      try {
         const urls = parsed.offers.map((o) => o.url);
-        fetch(`${API_URL}/api/products/history`, {
+        const r = await fetch(`${API_URL}/api/products/history`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ urls }),
-        })
-          .then((r) => (r.ok ? r.json() : { series: [] }))
-          .then((d) => setHistories(d.series || []))
-          .catch(() => setHistories([]))
-          .finally(() => setLoadingHistory(false));
-      } else {
-        setLoadingHistory(false);
+        });
+        const d = r.ok ? await r.json() : { series: [] };
+        if (!cancelled) setHistories(d.series || []);
+      } catch {
+        if (!cancelled) setHistories([]);
+      } finally {
+        if (!cancelled) setLoadingHistory(false);
       }
-    } catch {
-      setLoadingHistory(false);
-    }
+    };
+
+    const load = async () => {
+      try {
+        const raw =
+          localStorage.getItem(`pricewatch:product:${encodeURIComponent(key)}`) ||
+          localStorage.getItem(`pricewatch:product:${key}`);
+        if (raw) {
+          await loadHistoryForGroup(JSON.parse(raw));
+          return;
+        }
+      } catch {
+        // Ignorar fallo de lectura en localStorage y usar respaldo del servidor
+      }
+
+      try {
+        const res = await fetch(
+          `${API_URL}/api/products/snapshot?key=${encodeURIComponent(key)}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.group) {
+            await loadHistoryForGroup(data.group as ProductGroup);
+            return;
+          }
+        }
+      } catch {
+        // Sin snapshot en el servidor
+      }
+      if (!cancelled) setLoadingHistory(false);
+    };
+
+    load();
+    return () => {
+      cancelled = true;
+    };
   }, [key]);
 
   if (!group) {
@@ -120,9 +153,6 @@ function ProductDetailInner() {
                   {specs?.category || "producto"}
                 </span>
                 <span className="text-gray-500">Coincidencia {group.bestScore}%</span>
-                {specs?.organized_by === "ai" && (
-                  <span className="text-teal-700">· Ficha organizada por Gemini</span>
-                )}
               </div>
 
               <h1 className="text-lg font-semibold text-gray-900 sm:text-xl">
@@ -178,43 +208,22 @@ function ProductDetailInner() {
           <h2 className="font-mono text-xs font-semibold tracking-wider text-gray-500 uppercase">
             Especificaciones técnicas y características
           </h2>
-          {specs ? (
-            <dl className="mt-4 grid grid-cols-1 gap-x-8 divide-y divide-gray-100 border-t border-gray-100 text-xs sm:grid-cols-2">
-              {[
-                ["Categoría", specs.category],
-                ["Procesador (CPU)", specs.cpu],
-                ["Gráficos (GPU)", specs.gpu],
-                ["Memoria RAM", specs.ram],
-                ["Almacenamiento", specs.storage],
-                ["Pantalla", specs.screen],
-                ["Sistema Operativo", specs.os],
-              ].map(([label, val]) => (
-                <div key={String(label)} className="flex justify-between gap-4 py-2.5">
-                  <dt className="text-gray-500">{label}</dt>
-                  <dd className="text-right font-mono font-medium text-gray-900">
-                    {val || "No especificado"}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className="mt-3 text-xs text-gray-500">Sin especificaciones extraídas.</p>
-          )}
-
-          {(group.primary.matched_specs.length > 0 || group.primary.missing_specs.length > 0) && (
-            <div className="mt-4 flex flex-wrap gap-2 border-t border-gray-100 pt-3 text-xs">
-              {group.primary.matched_specs.map((s) => (
-                <span key={s} className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-emerald-700">
-                  ✓ {s}
-                </span>
-              ))}
-              {group.primary.missing_specs.map((s) => (
-                <span key={s} className="rounded bg-gray-100 px-2 py-0.5 font-mono text-gray-600">
-                  Sin coincidir: {s}
-                </span>
-              ))}
-            </div>
-          )}
+          {(() => {
+            const specEntries = getSpecEntries(specs);
+            if (specEntries.length === 0) {
+              return <p className="mt-3 text-xs text-gray-500">Sin especificaciones extraídas.</p>;
+            }
+            return (
+              <dl className="mt-4 grid grid-cols-1 gap-x-8 divide-y divide-gray-100 border-t border-gray-100 text-xs sm:grid-cols-2">
+                {specEntries.map(([label, val]) => (
+                  <div key={label} className="flex justify-between gap-4 py-2.5">
+                    <dt className="text-gray-500">{label}</dt>
+                    <dd className="text-right font-mono font-medium text-gray-900">{val}</dd>
+                  </div>
+                ))}
+              </dl>
+            );
+          })()}
         </section>
 
         {/* Todas las tiendas con stock */}

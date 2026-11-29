@@ -48,21 +48,33 @@ def extract_next_data(html: str) -> dict:
     return json.loads(m.group(1))
 
 
-def build_search_url(cfg: StoreCfg, query: str) -> str | None:
-    """Construye la URL de búsqueda en vivo para cualquier tecnología o modelo."""
+def build_search_url(
+    cfg: StoreCfg,
+    query: str,
+    offset: int = 0,
+    limit: int = 25,
+) -> str | None:
+    """Construye la URL de búsqueda en vivo paginada para cualquier categoría o modelo."""
     q = query.strip()
-    if not q:
+    if not q or offset < 0:
         return None
     if cfg.type == "vtex_api":
+        if offset >= 2500:
+            return None
         p = urlparse(cfg.start_url)
         origin = f"{p.scheme}://{p.netloc}"
+        to_idx = min(offset + limit - 1, 2500)
         # VTEX rechaza '+' (quote_plus) en algunos WAF con 400; '%20' (quote) funciona limpio
-        return f"{origin}/api/catalog_system/pub/products/search?ft={quote(q)}&_from=0&_to=24"
+        return f"{origin}/api/catalog_system/pub/products/search?ft={quote(q)}&_from={offset}&_to={to_idx}"
     if not cfg.search_url:
         return None
     if "?" in cfg.search_url and cfg.search_url.index("?") < cfg.search_url.index("{query}"):
-        return cfg.search_url.replace("{query}", quote_plus(q))
-    return cfg.search_url.replace("{query}", quote(q, safe=""))
+        base_url = cfg.search_url.replace("{query}", quote_plus(q))
+    else:
+        base_url = cfg.search_url.replace("{query}", quote(q, safe=""))
+    if offset > 0:
+        return with_page(base_url, (offset // limit) + 1)
+    return base_url
 
 
 def can_fetch(robots_txt: str | None, url: str) -> bool:

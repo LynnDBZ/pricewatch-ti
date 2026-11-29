@@ -12,8 +12,8 @@ log = logging.getLogger(__name__)
 NUM_RE = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
 
 SYSTEM = (
-    "Eres un analista de compras de tecnología. Redactas el resumen diario de precios de "
-    "laptops en español claro, en un solo párrafo de máximo 110 palabras. "
+    "Eres un analista de compras retail. Redactas el resumen diario de precios y "
+    "ofertas en español claro, en un solo párrafo de máximo 110 palabras. "
     "REGLAS ESTRICTAS: usa ÚNICAMENTE los datos del JSON que recibes; no inventes productos, "
     "tiendas ni cifras; no calcules números nuevos (sumas, promedios, diferencias) y copia "
     "las cifras tal cual aparecen; si no hay bajadas, dilo sin rodeos. No uses listas ni títulos."

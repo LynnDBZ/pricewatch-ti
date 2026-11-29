@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from ..services.matcher import MatchedItem, ParsedQuery
+from ..services.specs import detect_department
 
 
 def serialize_parsed(parsed: ParsedQuery) -> dict:
@@ -30,6 +31,7 @@ def serialize_match(m: MatchedItem) -> dict:
         "matched_specs": list(m.matched_specs),
         "missing_specs": list(m.missing_specs),
         "raw_specs": m.item.raw_specs,
+        "department": detect_department(f"{m.item.name} {m.item.raw_specs or ''}"),
         "specs": m.specs.to_dict(),
     }
 

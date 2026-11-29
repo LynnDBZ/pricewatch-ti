@@ -40,7 +40,24 @@ class Settings:
     serper_api_key: str | None = None
 
 
+def load_dotenv_if_present() -> None:
+    """Carga variables de .env en la raíz del proyecto si aún no están en os.environ."""
+    for candidate in (BACKEND_ROOT.parent / ".env", BACKEND_ROOT / ".env"):
+        if not candidate.exists():
+            continue
+        for raw in candidate.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, _, v = line.partition("=")
+            key = k.strip()
+            if key and key not in os.environ:
+                os.environ[key] = v.strip().strip('"').strip("'")
+        break
+
+
 def get_settings() -> Settings:
+    load_dotenv_if_present()
     raw_origins = os.getenv("CORS_ORIGINS", "*")
     origins = tuple(o.strip() for o in raw_origins.split(",") if o.strip()) or ("*",)
     return Settings(

@@ -14,7 +14,7 @@ export function PriceChart({ series, currency, compact = false }: PriceChartProp
 
   if (series.length < 2) {
     return (
-      <div className="flex h-10 items-center text-xs text-slate-400">
+      <div className="flex h-10 items-center text-xs text-gray-400">
         Sin historial suficiente
       </div>
     );
@@ -38,7 +38,7 @@ export function PriceChart({ series, currency, compact = false }: PriceChartProp
 
   const polyline = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
   const isDownOrEqual = values[values.length - 1] <= values[0];
-  const stroke = isDownOrEqual ? "#16a34a" : "#dc2626";
+  const stroke = isDownOrEqual ? "#0f766e" : "#dc2626";
 
   if (compact) {
     return (
@@ -60,27 +60,27 @@ export function PriceChart({ series, currency, compact = false }: PriceChartProp
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between text-xs text-slate-500">
+      <div className="flex items-center justify-between text-xs text-gray-500">
         <span>
           Mínimo: <strong className="text-emerald-700">{formatPrice(currency, lo)}</strong>
         </span>
         {active ? (
-          <span className="rounded bg-slate-900 px-2 py-0.5 font-medium text-white">
+          <span className="rounded bg-gray-900 px-2 py-0.5 font-medium text-white">
             {active.day}: {formatPrice(currency, active.price)}
           </span>
         ) : (
           <span>Pasa el cursor sobre los puntos para ver detalle</span>
         )}
         <span>
-          Máximo: <strong className="text-slate-700">{formatPrice(currency, hi)}</strong>
+          Máximo: <strong className="text-gray-700">{formatPrice(currency, hi)}</strong>
         </span>
       </div>
 
       <svg
         viewBox={`0 0 ${w} ${h}`}
-        className="w-full rounded-xl border border-slate-200 bg-slate-50/70"
+        className="w-full rounded-lg border border-gray-200 bg-gray-50/70"
       >
-        <polygon fill={isDownOrEqual ? "rgba(22,163,74,0.12)" : "rgba(220,38,38,0.10)"} points={area} />
+        <polygon fill={isDownOrEqual ? "rgba(15,118,110,0.12)" : "rgba(220,38,38,0.10)"} points={area} />
         <polyline
           fill="none"
           stroke={stroke}
@@ -95,7 +95,7 @@ export function PriceChart({ series, currency, compact = false }: PriceChartProp
               cx={c.x}
               cy={c.y}
               r={hoverIdx === idx ? 5.5 : 3.5}
-              fill={hoverIdx === idx ? "#0f172a" : stroke}
+              fill={hoverIdx === idx ? "#111827" : stroke}
               stroke="#ffffff"
               strokeWidth="1.5"
               className="cursor-pointer transition-all"
@@ -106,7 +106,7 @@ export function PriceChart({ series, currency, compact = false }: PriceChartProp
         ))}
       </svg>
 
-      <div className="flex justify-between text-[11px] text-slate-400">
+      <div className="flex justify-between text-[11px] text-gray-400">
         <span>{series[0].day}</span>
         <span>{series[series.length - 1].day}</span>
       </div>

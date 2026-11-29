@@ -2,7 +2,6 @@
 # type: next_falabella | next_ripley | vtex_api | css
 # start_url: catálogo para monitoreo diario (por defecto laptops)
 # search_url: plantilla para búsqueda en vivo con {query}
-# min_price: descarta accesorios baratos en el monitoreo diario (en la moneda de la tienda)
 stores:
   # Falabella y Sodimac están actualmente protegidas por Cloudflare ("Just a moment...", HTTP 403)
   # ante peticiones HTTP directas. Se dejan apagadas para no fallar en cada corrida.
@@ -13,7 +12,6 @@ stores:
     search_url: https://www.falabella.com.pe/falabella-pe/search?Ntt={query}
     currency: PEN
     max_pages: 3
-    min_price: 500
 
   # Ripley permite monitoreo diario de categorías, pero su robots.txt prohíbe /search/
   # (por eso no define search_url para búsqueda libre en vivo).
@@ -22,7 +20,6 @@ stores:
     start_url: https://simple.ripley.com.pe/tecnologia/computacion/laptops
     currency: PEN
     max_pages: 3
-    min_price: 500
 
   - name: Promart
     type: vtex_api            # lee la API pública de catálogo de VTEX
@@ -31,7 +28,6 @@ stores:
     category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'   # solo categorías de laptops
     currency: PEN
     max_pages: 4              # 50 productos por lote
-    min_price: 500
 
   - name: Coolbox
     type: vtex_api
@@ -40,7 +36,6 @@ stores:
     category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'   # solo categorías de laptops
     currency: PEN
     max_pages: 4
-    min_price: 500
 
   - name: PlazaVea
     type: vtex_api
@@ -49,7 +44,6 @@ stores:
     category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'
     currency: PEN
     max_pages: 4
-    min_price: 500
 
   - name: Oechsle
     type: vtex_api
@@ -58,7 +52,6 @@ stores:
     category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'
     currency: PEN
     max_pages: 4
-    min_price: 500
 
   - name: Metro
     type: vtex_api
@@ -67,7 +60,6 @@ stores:
     category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'
     currency: PEN
     max_pages: 3
-    min_price: 500
 
   - name: Wong
     type: vtex_api
@@ -76,7 +68,6 @@ stores:
     category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'
     currency: PEN
     max_pages: 3
-    min_price: 500
 
   - name: Shopstar
     type: vtex_api
@@ -84,8 +75,8 @@ stores:
     api_query: laptop
     category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'
     currency: PEN
+    enabled: false
     max_pages: 4
-    min_price: 500
 
   # Sodimac comparte plataforma y vendedores (marketplace) con Falabella: se deja apagada
   # para no duplicar productos. Cámbiala a true si quieres incluirla.
@@ -96,4 +87,3 @@ stores:
     search_url: https://www.sodimac.com.pe/sodimac-pe/search?Ntt={query}
     currency: PEN
     max_pages: 3
-    min_price: 500

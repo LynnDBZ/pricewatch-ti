@@ -10,7 +10,10 @@ export function DropsPanel() {
 
   useEffect(() => {
     fetch(`${API_URL}/api/drops`)
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
       .then((d) => setData(d))
       .catch(() => setData(null))
       .finally(() => setLoading(false));
@@ -18,7 +21,7 @@ export function DropsPanel() {
 
   if (loading) {
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+      <div className="rounded-lg border border-gray-200 bg-white p-8 text-center text-sm text-gray-500">
         Cargando reporte diario de bajadas...
       </div>
     );
@@ -26,7 +29,7 @@ export function DropsPanel() {
 
   if (!data || !data.facts) {
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+      <div className="rounded-lg border border-gray-200 bg-white p-8 text-center text-sm text-gray-500">
         Aún no hay datos analizados en la base de datos.
       </div>
     );
@@ -37,36 +40,40 @@ export function DropsPanel() {
   return (
     <div className="space-y-5">
       <div className="grid gap-4 sm:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">Fecha analizada</div>
-          <div className="mt-1 text-lg font-bold text-slate-900">{facts.date}</div>
+        <div className="rounded-lg border border-gray-200 bg-white p-4">
+          <div className="text-xs text-gray-500">Fecha analizada</div>
+          <div className="mt-1 font-mono text-lg font-bold text-gray-900">{facts.date}</div>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">Productos monitoreados</div>
-          <div className="mt-1 text-lg font-bold text-slate-900">{facts.products_tracked}</div>
+        <div className="rounded-lg border border-gray-200 bg-white p-4">
+          <div className="text-xs text-gray-500">Productos monitoreados</div>
+          <div className="mt-1 font-mono text-lg font-bold text-gray-900">
+            {facts.products_tracked}
+          </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">Bajadas detectadas</div>
-          <div className="mt-1 text-lg font-bold text-emerald-600">{facts.drops_total}</div>
+        <div className="rounded-lg border border-gray-200 bg-white p-4">
+          <div className="text-xs text-gray-500">Bajadas detectadas</div>
+          <div className="mt-1 font-mono text-lg font-bold text-emerald-700">
+            {facts.drops_total}
+          </div>
         </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">Subidas detectadas</div>
-          <div className="mt-1 text-lg font-bold text-rose-600">{facts.rises_total}</div>
+        <div className="rounded-lg border border-gray-200 bg-white p-4">
+          <div className="text-xs text-gray-500">Subidas detectadas</div>
+          <div className="mt-1 font-mono text-lg font-bold text-rose-600">{facts.rises_total}</div>
         </div>
       </div>
 
-      <div className="rounded-2xl border border-indigo-100 bg-indigo-50/60 p-4 text-sm text-slate-800">
-        <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-indigo-700 uppercase">
+      <div className="rounded-lg border border-teal-200 bg-teal-50/70 p-4 text-sm text-gray-800">
+        <div className="mb-1 flex items-center gap-1.5 font-mono text-xs font-semibold text-teal-800 uppercase">
           <TrendingDown className="h-4 w-4" />
           Resumen verificado
         </div>
         {data.summary}
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 uppercase">
+            <thead className="border-b border-gray-200 bg-gray-50 text-xs font-semibold text-gray-600 uppercase">
               <tr>
                 <th className="px-4 py-3">Producto</th>
                 <th className="px-4 py-3">Tienda</th>
@@ -77,38 +84,38 @@ export function DropsPanel() {
                 <th className="px-4 py-3">Señal</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-gray-100">
               {facts.top_drops.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
                     No hubo bajadas de al menos {facts.threshold_pct}% en esta fecha.
                   </td>
                 </tr>
               ) : (
                 facts.top_drops.map((d) => (
-                  <tr key={d.url} className="hover:bg-slate-50/70">
-                    <td className="max-w-xs px-4 py-3 font-medium text-slate-900">
+                  <tr key={d.url} className="hover:bg-gray-50/70">
+                    <td className="max-w-xs px-4 py-3 font-medium text-gray-900">
                       <a
                         href={d.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 hover:text-indigo-600"
+                        className="inline-flex items-center gap-1 hover:text-teal-700"
                       >
                         <span className="line-clamp-2">{d.name}</span>
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-gray-400" />
                       </a>
                     </td>
-                    <td className="px-4 py-3 text-slate-600">{d.store}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-slate-500 line-through">
+                    <td className="px-4 py-3 text-gray-600">{d.store}</td>
+                    <td className="px-4 py-3 text-right font-mono text-gray-400 line-through tabular-nums">
                       {formatPrice(d.currency, d.price_before)}
                     </td>
-                    <td className="px-4 py-3 text-right font-bold tabular-nums text-slate-900">
+                    <td className="px-4 py-3 text-right font-mono font-bold text-teal-800 tabular-nums">
                       {formatPrice(d.currency, d.price_now)}
                     </td>
-                    <td className="px-4 py-3 text-right font-medium tabular-nums text-emerald-700">
+                    <td className="px-4 py-3 text-right font-mono font-medium text-emerald-700 tabular-nums">
                       {formatPrice(d.currency, d.saving_amount)}
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums text-emerald-600">
+                    <td className="px-4 py-3 text-right font-mono font-semibold text-emerald-600 tabular-nums">
                       <span className="inline-flex items-center gap-0.5">
                         <ArrowDownRight className="h-3.5 w-3.5" />
                         {d.change_pct}%
@@ -124,7 +131,7 @@ export function DropsPanel() {
                           Bajo vs. promedio
                         </span>
                       ) : (
-                        <span className="text-xs text-slate-400">—</span>
+                        <span className="text-xs text-gray-400">—</span>
                       )}
                     </td>
                   </tr>

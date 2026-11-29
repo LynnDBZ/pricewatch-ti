@@ -39,8 +39,16 @@ class CacheBackend:
             return None
         return val
 
-    def _mem_set(self, key: str, val: str, ttl_sec: int) -> None:
-        self._mem[key] = (time.monotonic() + ttl_sec, val)
+    def _mem_set(self, key: str, val: str, ttl_sec: int, max_entries: int = 2000) -> None:
+        now = time.monotonic()
+        if len(self._mem) >= max_entries:
+            expired = [k for k, (exp, _) in self._mem.items() if now > exp]
+            for k in expired:
+                self._mem.pop(k, None)
+            while len(self._mem) >= max_entries:
+                oldest = next(iter(self._mem))
+                self._mem.pop(oldest, None)
+        self._mem[key] = (now + ttl_sec, val)
 
     async def get_json(self, key: str) -> Any | None:
         if self._redis is not None:

@@ -9,30 +9,21 @@ from rapidfuzz import fuzz
 
 from ..core.cache import CacheBackend
 from ..core.storage import Database
+from .specs import RETAIL_DEPARTMENT_LABELS, detect_department
 
 log = logging.getLogger(__name__)
 
 _GOOGLE_SUGGEST_URL = "https://suggestqueries.google.com/complete/search"
 _SUGGEST_TTL_SEC = 3600
 
-_CATEGORY_RULES: list[tuple[str, str, tuple[str, ...]]] = [
-    ("monitor", "Monitores", ("monitor", "oled", "ultragear", "odyssey", "hz", "qhd", "4k")),
-    ("laptop", "Laptops", ("laptop", "notebook", "macbook", "vivobook", "ideapad", "thinkpad", "zenbook", "victus", "nitro", "legion")),
-    ("celular", "Celulares", ("celular", "smartphone", "iphone", "galaxy s", "galaxy a", "poco ", "redmi", "xiaomi ", "motorola", "honor ")),
-    ("auriculares", "Audífonos", ("audifono", "audífono", "auricular", "headset", "earbuds", "airpods", "wh-1000", "buds")),
-    ("componentes", "Componentes", ("rtx ", "rx ", "ryzen", "core i", "core ultra", "ssd", "nvme", "ram", "ddr4", "ddr5", "placa madre", "fuente", "tarjeta de video", "procesador")),
-    ("accesorio", "Accesorios", ("teclado", "mouse", "webcam", "hub", "cargador", "mochila", "mousepad")),
-]
-
-_CATEGORY_LABELS: dict[str, str] = {cid: label for cid, label, _ in _CATEGORY_RULES}
+_CATEGORY_LABELS: dict[str, str] = RETAIL_DEPARTMENT_LABELS
 
 
 def infer_category(text: str) -> tuple[str | None, str | None]:
-    """Infiere (category_id, label_es) a partir del nombre del producto."""
-    low = f" {text.lower()} "
-    for cid, label, keywords in _CATEGORY_RULES:
-        if any(kw in low for kw in keywords):
-            return cid, label
+    """Infiere (department_id, label_es) a partir del nombre del producto."""
+    dept = detect_department(text)
+    if dept in RETAIL_DEPARTMENT_LABELS:
+        return dept, RETAIL_DEPARTMENT_LABELS[dept]
     return None, None
 
 

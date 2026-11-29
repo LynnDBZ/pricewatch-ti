@@ -94,8 +94,14 @@ class AsyncScraper:
             log.warning("No se pudo leer robots.txt de %s", origin)
             return False
 
-    async def _fetch_search_once(self, cfg: StoreCfg, query: str, timeout: float) -> list[Item]:
-        url = build_search_url(cfg, query)
+    async def _fetch_search_once(
+        self,
+        cfg: StoreCfg,
+        query: str,
+        timeout: float,
+        offset: int = 0,
+    ) -> list[Item]:
+        url = build_search_url(cfg, query, offset=offset)
         if not url:
             return []
         if not await self.allowed(url, timeout=min(timeout, 2.5)):
@@ -110,16 +116,21 @@ class AsyncScraper:
         items, _ = parse_page(resp.text, str(resp.url), cfg, min_price=0.0)
         return items
 
-    async def search_store(self, cfg: StoreCfg, parsed: ParsedQuery,
-                           timeout: float = 4.0) -> StoreSearchResult:
-        """Ejecuta una búsqueda rápida (1 página) con fallback si la consulta núcleo da 0."""
+    async def search_store(
+        self,
+        cfg: StoreCfg,
+        parsed: ParsedQuery,
+        timeout: float = 4.0,
+        offset: int = 0,
+    ) -> StoreSearchResult:
+        """Ejecuta una búsqueda rápida paginada con fallback si la consulta núcleo da 0 en offset=0."""
         t0 = time.perf_counter()
         used = parsed.core_query
         try:
-            items = await self._fetch_search_once(cfg, parsed.core_query, timeout)
-            if not items and parsed.fallback_query:
+            items = await self._fetch_search_once(cfg, parsed.core_query, timeout, offset=offset)
+            if not items and offset == 0 and parsed.fallback_query:
                 used = parsed.fallback_query
-                items = await self._fetch_search_once(cfg, parsed.fallback_query, timeout)
+                items = await self._fetch_search_once(cfg, parsed.fallback_query, timeout, offset=0)
             unique = {i.url: i for i in items}
             elapsed = int((time.perf_counter() - t0) * 1000)
             return StoreSearchResult(cfg.name, list(unique.values()), elapsed, used)
@@ -136,13 +147,21 @@ class AsyncScraper:
         )
         return StoreSearchResult("Google Shopping (PE)", items, elapsed, parsed.core_query, error=err)
 
-    async def search_all_stream(self, stores: list[StoreCfg], parsed: ParsedQuery,
-                                timeout: float = 6.0,
-                                serper_api_key: str | None = None) -> AsyncIterator[StoreSearchResult]:
+    async def search_all_stream(
+        self,
+        stores: list[StoreCfg],
+        parsed: ParsedQuery,
+        timeout: float = 6.0,
+        serper_api_key: str | None = None,
+        offset: int = 0,
+    ) -> AsyncIterator[StoreSearchResult]:
         """Consulta las tiendas compatibles en paralelo y emite resultados conforme responde cada una."""
-        live_stores = [cfg for cfg in stores if build_search_url(cfg, parsed.core_query)]
-        tasks = [asyncio.create_task(self.search_store(cfg, parsed, timeout)) for cfg in live_stores]
-        if serper_api_key:
+        live_stores = [cfg for cfg in stores if build_search_url(cfg, parsed.core_query, offset=offset)]
+        tasks = [
+            asyncio.create_task(self.search_store(cfg, parsed, timeout, offset=offset))
+            for cfg in live_stores
+        ]
+        if serper_api_key and offset == 0:
             tasks.append(asyncio.create_task(self.search_serper(parsed, serper_api_key, timeout)))
         for fut in asyncio.as_completed(tasks):
             yield await fut

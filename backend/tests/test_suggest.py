@@ -11,9 +11,10 @@ from pricewatch.services.suggest import build_suggestions, infer_category, rank_
 
 
 def test_infer_category_detects_common_hardware() -> None:
-    assert infer_category('Asus ROG Strix OLED XG32UQDS 32"')[0] == "monitor"
-    assert infer_category("Xiaomi Poco X8 Pro Max 256GB")[0] == "celular"
-    assert infer_category("Laptop Lenovo IdeaPad Slim 3")[0] == "laptop"
+    assert infer_category('Asus ROG Strix OLED XG32UQDS 32"')[0] == "tecnologia"
+    assert infer_category("Xiaomi Poco X8 Pro Max 256GB")[0] == "celulares"
+    assert infer_category("Laptop Lenovo IdeaPad Slim 3")[0] == "tecnologia"
+    assert infer_category("Lavadora Samsung 13 Kg")[0] == "electrohogar"
 
 
 def test_rank_local_candidates_handles_typos_and_prefixes() -> None:
@@ -45,5 +46,5 @@ async def test_build_suggestions_merges_local_and_google(tmp_path) -> None:
     assert "xiaomi poco x8 pro max" in texts
     assert len(texts) == len({t.lower() for t in texts})
     assert items[0]["source"] == "local"
-    assert items[0]["category"] == "Celulares"
+    assert items[0]["category"] == "Celulares y Audio"
     db.close()

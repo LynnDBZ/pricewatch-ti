@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from html import unescape
+from typing import Any
 from urllib.parse import urljoin
 
 from ..core.config import StoreCfg
@@ -84,21 +85,120 @@ def _extract_vtex_card_price(offer: dict, price: float) -> tuple[float | None, s
     return best_price, best_name
 
 
+def _clean_spec_text(raw: Any) -> str:
+    if isinstance(raw, list):
+        items = [_clean_spec_text(v) for v in raw]
+        return ", ".join(x for x in items if x)
+    if not isinstance(raw, str):
+        return str(raw).strip() if raw is not None else ""
+    return " ".join(_TAG_RE.sub(" ", unescape(raw)).split())
+
+
 def _extract_vtex_raw_specs(p: dict) -> str | None:
-    """Extrae atributos de ficha técnica y descripción de la misma respuesta VTEX."""
+    """Extrae atributos esenciales de ficha técnica (allSpecifications, grupos y descripción) desde VTEX."""
     parts: list[str] = []
-    skip = {"Vendido por", "Garantía", "Atributos", "Alto", "Ancho", "Largo", "Ficha Técnica"}
+    seen_keys: set[str] = set()
+    skip_keys = {
+        "vendido por",
+        "atributos",
+        "ficha técnica",
+        "ficha tecnica",
+        "sellerid",
+        "productdata",
+        "skudata",
+        "cart_limit",
+        "tag stock tienda",
+        "tag stock cd",
+        "descuentos exclusivos",
+        "tipo de envío",
+        "tipo de envio",
+        "producto digital",
+        "disponible en catálogo extendido",
+        "disponible en catalogo extendido",
+        "promociones",
+        "url-manual-proveedor",
+        "material predominante de empaque primario",
+        "peso en gramos del empaque primario",
+        "peso empaque",
+        "observaciones adicionales",
+        "observaciones",
+        "recomendaciones de uso",
+        "advertencia de uso",
+        "manual de armado",
+        "id video youtube",
+        "sku",
+        "medidas del empaque",
+        "alto del empaque (cm)",
+        "largo del empaque (cm)",
+        "surtido",
+        "edad recomendada",
+        "rango edades",
+        "descripción",
+        "descripcion",
+        "descripción del producto",
+        "descripcion del producto",
+    }
+    skip_groups = {
+        "atributos no visibles",
+        "interno",
+        "descuentos",
+        "método de entrega",
+        "metodo de entrega",
+        "vendido por",
+        "observaciones y recomendaciones",
+    }
+
+    def _push(key: str, raw_val: Any) -> None:
+        k_clean = " ".join(str(key).split()).strip()
+        k_low = k_clean.lower()
+        if (
+            not k_clean
+            or k_low in skip_keys
+            or k_low in seen_keys
+            or k_low.startswith("distritotf ")
+        ):
+            return
+        val_clean = _clean_spec_text(raw_val)
+        if not val_clean or val_clean.lower() == k_low or val_clean.lower() in {"-", "--", "---", "n/a", "na", "no aplica"}:
+            return
+        seen_keys.add(k_low)
+        parts.append(f"{k_clean}: {val_clean}")
+
+    if p.get("brand"):
+        _push("Marca", p.get("brand"))
+
+    # 1. Campos directos listados en allSpecifications (incluye Características Principales / Especificaciones)
     for key in p.get("allSpecifications") or []:
-        if key in skip:
+        if isinstance(key, str):
+            _push(key, p.get(key))
+
+    # 2. Grupos de especificaciones por nombre (allSpecificationsGroups -> p[grupo])
+    for grp_name in p.get("allSpecificationsGroups") or []:
+        if not isinstance(grp_name, str) or grp_name.strip().lower() in skip_groups:
             continue
-        val = p.get(key)
-        if isinstance(val, list) and val:
-            parts.append(f"{key}: {', '.join(str(v) for v in val)}")
-        elif isinstance(val, str) and val.strip():
-            parts.append(f"{key}: {val.strip()}")
+        grp_val = p.get(grp_name)
+        if isinstance(grp_val, list):
+            for field_name in grp_val:
+                if isinstance(field_name, str):
+                    _push(field_name, p.get(field_name))
+        elif isinstance(grp_val, dict):
+            for fk, fv in grp_val.items():
+                _push(str(fk), fv)
+
+    # 3. Formato specificationGroups ([{name, specifications: [{name, values}]}])
+    for grp in p.get("specificationGroups") or []:
+        if not isinstance(grp, dict):
+            continue
+        grp_label = str(grp.get("name") or "").strip().lower()
+        if grp_label in skip_groups:
+            continue
+        for spec in grp.get("specifications") or []:
+            if isinstance(spec, dict) and spec.get("name"):
+                _push(str(spec["name"]), spec.get("values"))
+
     desc = p.get("description") or p.get("metaTagDescription") or ""
     if desc:
-        clean_desc = " ".join(_TAG_RE.sub(" ", unescape(desc)).split())
+        clean_desc = _clean_spec_text(desc)
         if clean_desc:
             parts.append(clean_desc[:600])
     return " | ".join(parts) if parts else None

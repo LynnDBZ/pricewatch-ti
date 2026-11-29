@@ -1,14 +1,28 @@
 """Búsqueda inteligente: normaliza consultas largas de modelos y puntúa coincidencias."""
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+import os
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from typing import Any
 
 from rapidfuzz import fuzz
 
+from ..core.cache import CacheBackend
 from ..core.models import Item
-from .specs import ProductSpecs, detect_category, extract_specs_fast
+from .specs import (
+    RETAIL_DEPARTMENTS,
+    ProductSpecs,
+    detect_category,
+    detect_department,
+    extract_specs_fast,
+)
+
+log = logging.getLogger(__name__)
 
 ACCESSORY_WORDS = {
     "mochila", "funda", "maletin", "cargador", "cable", "adaptador", "soporte",
@@ -26,35 +40,49 @@ FILLER_WORDS = {
 CATEGORY_WORDS = {
     "laptop", "laptops", "notebook", "notebooks", "ultrabook", "portatil", "portatiles",
     "celular", "celulares", "smartphone", "telefono", "telefonos",
-    "equipo", "sonido", "audifono", "audifonos", "auricular", "auriculares",
-    "tablet", "monitor", "tv",
+    "smartwatch", "smartwatches", "reloj", "relojes",
+    "televisor", "televisores", "lavadora", "refrigeradora", "impresora",
+    "cuaderno", "cuadernos", "mochila", "mochilas", "escritorio", "silla",
+    "zapatilla", "zapatillas", "equipo", "sonido",
+    "audifono", "audifonos", "auricular", "auriculares",
+    "tablet", "tablets", "monitor", "monitores", "tv",
 }
 
-SPEC_SYNONYMS: list[tuple[re.Pattern[str], str, tuple[str, ...]]] = [
-    (re.compile(r"\b(?:core\s*)?ultra\s*9\b|\bu9\b"), "Ultra 9", ("ultra 9", "u9", "core ultra 9")),
-    (re.compile(r"\b(?:core\s*)?ultra\s*7\b|\bu7\b"), "Ultra 7", ("ultra 7", "u7", "core ultra 7")),
-    (re.compile(r"\b(?:core\s*)?ultra\s*5\b|\bu5\b"), "Ultra 5", ("ultra 5", "u5", "core ultra 5")),
-    (re.compile(r"\b(?:core\s*)?i9\b"), "Core i9", ("i9", "core i9")),
-    (re.compile(r"\b(?:core\s*)?i7\b"), "Core i7", ("i7", "core i7")),
-    (re.compile(r"\b(?:core\s*)?i5\b"), "Core i5", ("i5", "core i5")),
-    (re.compile(r"\b(?:core\s*)?i3\b"), "Core i3", ("i3", "core i3")),
-    (re.compile(r"\b(?:ryzen\s*9|r9)\b"), "Ryzen 9", ("ryzen 9", "r9")),
-    (re.compile(r"\b(?:ryzen\s*7|r7)\b"), "Ryzen 7", ("ryzen 7", "r7")),
-    (re.compile(r"\b(?:ryzen\s*5|r5)\b"), "Ryzen 5", ("ryzen 5", "r5")),
-    (re.compile(r"\b(?:w11|win\s*11|windows\s*11)\b"), "Windows 11", ("w11", "win11", "win 11", "windows 11")),
-    (re.compile(r"\b(?:w10|win\s*10|windows\s*10)\b"), "Windows 10", ("w10", "win10", "win 10", "windows 10")),
+# Patrones dinámicos por familia/unidad (aplican a cualquier categoría sin listas fijas de modelos)
+DYNAMIC_FAMILY_PATTERNS: list[tuple[re.Pattern[str], Any]] = [
+    (
+        re.compile(r"\b(?:core\s*)?(?:ultra\s*|u)(\d+)\b"),
+        lambda n: (f"Ultra {n}", (f"ultra {n}", f"u{n}", f"core ultra {n}")),
+    ),
+    (
+        re.compile(r"\b(?:core\s*)?i([3579])\b"),
+        lambda n: (f"Core i{n}", (f"i{n}", f"core i{n}")),
+    ),
+    (
+        re.compile(r"\b(?:ryzen\s*|r)([3579])\b"),
+        lambda n: (f"Ryzen {n}", (f"ryzen {n}", f"r{n}")),
+    ),
+    (
+        re.compile(r"\b(?:windows|win|w)\s*(1[01])\b"),
+        lambda n: (f"Windows {n}", (f"w{n}", f"win{n}", f"win {n}", f"windows {n}")),
+    ),
 ]
 
 GPU_RE = re.compile(r"\b((?:rtx|gtx|rx)\s*\d{3,4}(?:\s*(?:ti|super|xt|m))?)\b")
 APPLE_CHIP_RE = re.compile(r"\b(m[1-9](?:\s*(?:pro|max|ultra))?)\b")
-CAPACITY_RE = re.compile(r"\b(\d+(?:gb|tb))\b")
+UNIT_SPEC_RE = re.compile(
+    r"\b(\d+(?:\.\d+)?)\s*(gb|tb|mb|kg|litros?|lt|ml|watts?|w|hz|mp|mah|btu|hojas|pulgadas?|pulg|cm|mm|rpm)\b"
+)
+TECH_FEATURE_RE = re.compile(
+    r"\b(4k|8k|uhd|qhd|fhd|full\s+hd|oled|qled|mini\s+led|amoled|ips|smart\s+tv|inverter|no\s+frost|5g)\b"
+)
 OS_TOKEN_RE = re.compile(r"\b(?:w10|w11|win10|win11|windows)\b")
-CPU_SHORT_RE = re.compile(r"\b(?:u[579]|i[3579]|r[3579]|ultra)\b")
+CPU_SHORT_RE = re.compile(r"\b(?:u\d+|i[3579]|r[3579]|ultra)\b")
 
 
 def normalize_text(text: str) -> str:
     s = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii").lower()
-    s = re.sub(r"(\d+)\s+(gb|tb)\b", r"\1\2", s)
+    s = re.sub(r"(\d+)\s+(gb|tb|mb|kg|hz|mp|mah|w|btu|cm|mm)\b", r"\1\2", s)
     s = re.sub(r"[^a-z0-9.+/-]+", " ", s)
     return " ".join(s.split())
 
@@ -98,8 +126,9 @@ def parse_query(raw: str, category: str | None = None) -> ParsedQuery:
             seen_labels.add(label)
             specs.append(SpecRequirement(label=label, aliases=aliases))
 
-    for pat, label, aliases in SPEC_SYNONYMS:
-        if pat.search(norm):
+    for pat, builder in DYNAMIC_FAMILY_PATTERNS:
+        for m in pat.finditer(norm):
+            label, aliases = builder(m.group(1))
             add_spec(label, aliases)
 
     for m in GPU_RE.finditer(norm):
@@ -111,20 +140,33 @@ def parse_query(raw: str, category: str | None = None) -> ParsedQuery:
         chip = " ".join(m.group(1).split())
         add_spec(chip.upper(), (chip,))
 
-    for m in CAPACITY_RE.finditer(norm):
-        cap = m.group(1)
-        aliases: list[str] = [cap, re.sub(r"(\d+)(gb|tb)", r"\1 \2", cap)]
-        if cap == "1tb":
-            aliases.extend(["1000gb", "1024gb"])
-        elif cap == "2tb":
-            aliases.extend(["2000gb"])
-        add_spec(cap.upper(), tuple(dict.fromkeys(aliases)))
+    for m in UNIT_SPEC_RE.finditer(norm):
+        num, unit = m.group(1), m.group(2)
+        compact = f"{num}{unit}"
+        spaced = f"{num} {unit}"
+        aliases: list[str] = [compact, spaced]
+        if unit == "tb" and num.isdigit():
+            n = int(num)
+            aliases.extend([f"{n * 1000}gb", f"{n * 1024}gb"])
+        elif unit in ("pulg", "pulgada", "pulgadas"):
+            aliases.extend([f"{num} pulgadas", f"{num} pulg", f'{num}"', f"{num}'"])
+        elif unit in ("litro", "litros", "lt"):
+            aliases.extend([f"{num}l", f"{num} l", f"{num} litros", f"{num} lt"])
+        elif unit in ("watt", "watts", "w"):
+            aliases.extend([f"{num}w", f"{num} w", f"{num} watts"])
+        label = f"{num} {unit}" if unit in ("hojas", "pulg", "pulgada", "pulgadas", "litros", "litro") else f"{num}{unit.upper()}"
+        add_spec(label, tuple(dict.fromkeys(aliases)))
+
+    for m in TECH_FEATURE_RE.finditer(norm):
+        feat = " ".join(m.group(1).split())
+        add_spec(feat.upper(), tuple(dict.fromkeys((feat, feat.replace(" ", "")))))
 
     tokens = norm.split()
     detected = detect_category(raw)
     target_category = category if (category and category != "all") else detected
     allow_accessories = (
         target_category in ("accesorio", "auriculares", "monitor", "motherboard", "gpu")
+        or target_category in RETAIL_DEPARTMENTS
         or (any(t in ACCESSORY_WORDS for t in tokens) and target_category not in ("laptop", "celular"))
     )
 
@@ -132,7 +174,7 @@ def parse_query(raw: str, category: str | None = None) -> ParsedQuery:
     for tok in tokens:
         if tok in FILLER_WORDS:
             continue
-        if CAPACITY_RE.fullmatch(tok) or OS_TOKEN_RE.fullmatch(tok) or CPU_SHORT_RE.fullmatch(tok):
+        if UNIT_SPEC_RE.fullmatch(tok) or OS_TOKEN_RE.fullmatch(tok) or CPU_SHORT_RE.fullmatch(tok):
             continue
         if tok in {"core", "intel", "amd"} and len(tokens) > 3:
             continue
@@ -144,11 +186,11 @@ def parse_query(raw: str, category: str | None = None) -> ParsedQuery:
             t for t in model_tokens
             if t not in {"rtx", "gtx", "rx", "ti", "super"} and not re.fullmatch(r"\d{4}", t)
         ]
-        core_list = no_gpu[:4] if len(no_gpu) >= 2 else model_tokens[:4]
+        core_list = no_gpu[:5] if len(no_gpu) >= 2 else model_tokens[:5]
     elif stripped:
-        core_list = stripped[:4]
+        core_list = stripped[:5]
     else:
-        core_list = tokens[:4]
+        core_list = tokens[:5]
 
     core_query = " ".join(core_list) if core_list else norm
     fallback_query = " ".join(core_list[:2]) if len(core_list) > 2 else None
@@ -178,7 +220,11 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
     item_specs = extract_specs_fast(item.name, item.raw_specs)
 
     # Descartar componentes o periféricos de otra categoría cuando el usuario busca o filtra una categoría
-    if parsed.target_category in ("laptop", "celular"):
+    if parsed.target_category in RETAIL_DEPARTMENTS:
+        item_dept = detect_department(f"{item.name} {item.raw_specs or ''}")
+        if item_dept != "otros" and item_dept != parsed.target_category:
+            return None
+    elif parsed.target_category in ("laptop", "celular"):
         if item_specs.category in {"auriculares", "monitor", "motherboard", "gpu", "accesorio"}:
             return None
         if item_specs.category != parsed.target_category and item_specs.category != "producto":
@@ -216,11 +262,23 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
     if core_ratio < 0.34 and fuzzy_ratio < 0.55:
         return None
 
+    # Verificar bigramas de modelo cuando hay un número corto de generación (ej. "watch 5", "iphone 15")
+    # para no confundir "Watch 6 ... 5 ATM" con "Watch 5".
+    model_bigrams = [
+        f"{parsed.core_tokens[i - 1]} {t}"
+        for i, t in enumerate(parsed.core_tokens)
+        if i > 0 and t.isdigit() and len(t) <= 2
+    ]
+    has_model_bigram = all(_contains_alias(title_norm, bg) for bg in model_bigrams)
+
     # Exigir código alfanumérico de modelo (ej. g16, xm5) para considerar similar/exacta
     model_codes = [t for t in parsed.core_tokens if any(ch.isdigit() for ch in t)]
-    has_model_code = all(_contains_alias(title_norm, mc) for mc in model_codes)
+    has_model_code = all(_contains_alias(title_norm, mc) for mc in model_codes) and has_model_bigram
 
-    if core_ratio >= 0.99 and (not parsed.specs or (spec_ratio >= 0.8 and len(missing_specs) <= 1)):
+    if model_bigrams and not has_model_bigram:
+        score = min(score, 74.0)
+
+    if core_ratio >= 0.99 and has_model_bigram and (not parsed.specs or (spec_ratio >= 0.8 and len(missing_specs) <= 1)):
         tier = "exact"
     elif has_model_code and (core_ratio >= 0.66 or fuzzy_ratio >= 0.78) or not model_codes and (core_ratio >= 0.66 or fuzzy_ratio >= 0.78):
         tier = "similar"
@@ -247,3 +305,118 @@ def rank_items(items: list[Item], parsed: ParsedQuery) -> list[MatchedItem]:
             ranked.append(m)
     ranked.sort(key=lambda m: (tier_rank[m.match_tier], -m.score, m.item.price))
     return ranked
+
+
+_NL_INTENT_WORDS = {
+    "quiero", "busco", "necesito", "recomienda", "barata", "barato",
+    "economica", "economico", "mejor", "buena", "bueno", "ideal", "oferta",
+}
+
+_QUERY_PARSE_SYSTEM = (
+    "Eres un extractor Zero-Shot de intención de búsqueda para tiendas retail de Perú. "
+    "Recibes una consulta libre de usuario y devuelves ÚNICAMENTE un JSON válido: "
+    '{"core_query": "marca y producto/modelo limpio sin relleno (2 a 4 palabras)", '
+    '"specs": ["especificación1", "especificación2"], '
+    '"department": "tecnologia|celulares|tv_gaming|electrohogar|hogar|oficina|supermercado|moda_deportes|all"}. '
+    "REGLAS: "
+    "1) En core_query conserva el tipo de producto/marca/modelo esencial en español claro (ej. 'refrigeradora lg', 'celular samsung'). "
+    "2) En specs pon medidas/atributos concretos presentes en la consulta (ej. '400 litros', 'No Frost', '256GB', '5G'). "
+    "3) No inventes datos que el usuario no escribió."
+)
+
+
+def _should_use_llm_query_parser(raw_norm: str) -> bool:
+    tokens = raw_norm.split()
+    if len(tokens) >= 6:
+        return True
+    return any(t in _NL_INTENT_WORDS for t in tokens)
+
+
+def _call_gemini_query_parse(raw: str, model: str) -> str:
+    from google import genai
+
+    client = genai.Client()
+    interaction = client.interactions.create(
+        model=model,
+        system_instruction=_QUERY_PARSE_SYSTEM,
+        input=raw.strip(),
+        store=False,
+    )
+    return (interaction.output_text or "").strip()
+
+
+async def parse_query_hybrid(
+    raw: str,
+    model: str,
+    cache: CacheBackend | None = None,
+    category: str | None = None,
+) -> ParsedQuery:
+    """Combina LLM Zero-Shot (solo en consultas largas/naturales) con reglas deterministas."""
+    base = parse_query(raw, category=category)
+    if not os.getenv("GEMINI_API_KEY") or not _should_use_llm_query_parser(base.normalized):
+        return base
+
+    cat_norm = (category or "all").strip().lower()
+    cache_key = f"qparse:ai:{cat_norm}:{base.normalized}"
+    parsed_ai: dict | None = None
+    if cache is not None:
+        cached = await cache.get_json(cache_key)
+        if isinstance(cached, dict):
+            parsed_ai = cached
+
+    if parsed_ai is None:
+        try:
+            raw_text = await asyncio.wait_for(
+                asyncio.to_thread(_call_gemini_query_parse, raw, model),
+                timeout=3.5,
+            )
+            m = re.search(r"\{.*\}", raw_text, re.DOTALL)
+            if m:
+                parsed_ai = json.loads(m.group(0))
+                if cache is not None and isinstance(parsed_ai, dict):
+                    await cache.set_json(cache_key, parsed_ai, ttl_sec=86400)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Fallback determinista en parse_query_hybrid (%r): %s", raw, exc)
+            return base
+
+    if not isinstance(parsed_ai, dict):
+        return base
+
+    ai_core = str(parsed_ai.get("core_query") or "").strip()
+    ai_specs_raw = parsed_ai.get("specs") or []
+    ai_specs = [str(s).strip() for s in ai_specs_raw if isinstance(s, str) and s.strip()]
+    ai_dept = str(parsed_ai.get("department") or "").strip().lower()
+
+    if not ai_core:
+        return base
+
+    effective_cat = category
+    if (not category or category == "all") and ai_dept in RETAIL_DEPARTMENTS:
+        effective_cat = ai_dept
+
+    core_parsed = parse_query(ai_core, category=effective_cat)
+    specs_parsed = parse_query(" ".join(ai_specs), category=effective_cat) if ai_specs else core_parsed
+
+    # Incorporar specs extraídas por unidades/patrones y las textuales devueltas por Gemini
+    specs_list = list(core_parsed.specs)
+    seen = {s.label.lower() for s in specs_list}
+    for sp_req in specs_parsed.specs:
+        if sp_req.label.lower() not in seen:
+            seen.add(sp_req.label.lower())
+            specs_list.append(sp_req)
+    for sp in ai_specs:
+        sp_norm = normalize_text(sp)
+        if sp_norm and sp.lower() not in seen and sp_norm not in core_parsed.core_tokens:
+            seen.add(sp.lower())
+            specs_list.append(SpecRequirement(label=sp, aliases=(sp_norm, sp_norm.replace(" ", ""))))
+
+    return ParsedQuery(
+        raw=base.raw,
+        normalized=base.normalized,
+        core_query=core_parsed.core_query or base.core_query,
+        fallback_query=core_parsed.fallback_query,
+        core_tokens=core_parsed.core_tokens or base.core_tokens,
+        specs=tuple(specs_list),
+        allow_accessories=core_parsed.allow_accessories,
+        target_category=core_parsed.target_category,
+    )

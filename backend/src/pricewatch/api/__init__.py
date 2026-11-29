@@ -1,6 +1,7 @@
 """Fábrica de la aplicación FastAPI."""
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -11,7 +12,10 @@ from ..core.cache import CacheBackend
 from ..core.config import Settings, StoreCfg, get_settings, load_stores
 from ..core.storage import Database
 from ..scrapers import AsyncScraper
+from ..services.specs import verify_gemini_startup
 from .routes import catalog, search, system
+
+log = logging.getLogger(__name__)
 
 
 def create_app(
@@ -31,6 +35,22 @@ def create_app(
         app.state.cache = cache or CacheBackend(st.redis_url)
         app.state.stores = stores if stores is not None else load_stores()
         app.state.scraper = scraper or AsyncScraper(st.request_delay, cache=app.state.cache)
+        if owns_resources:
+            ai_ok, ai_msg = await verify_gemini_startup(st.model)
+            app.state.ai_enabled = ai_ok
+            app.state.ai_status = ai_msg
+            if not ai_ok:
+                await app.state.scraper.close()
+                await app.state.cache.close()
+                app.state.db.close()
+                msg = f"Gemini requerido para iniciar PriceWatch: {ai_msg}"
+                log.error(msg)
+                raise RuntimeError(msg)
+            log.info("[AI] Gemini: %s", ai_msg)
+            print(f"[AI] Gemini: {ai_msg}")
+        else:
+            app.state.ai_enabled = False
+            app.state.ai_status = "test"
         try:
             yield
         finally:
