@@ -1,12 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, Store, TrendingUp } from "lucide-react";
+import { ArrowRight, Sparkles, TrendingDown, TrendingUp } from "lucide-react";
 import {
   API_URL,
+  CatalogItem,
+  DropItem,
   LiveMatchItem,
   MatchTier,
   ParsedQueryInfo,
+  ProductGroup,
   RETAIL_CATEGORIES,
   StoreStat,
   getSpecSummaryLine,
@@ -14,12 +17,14 @@ import {
 } from "@/lib/types";
 import { groupProducts } from "@/lib/grouping";
 import { CategorySidebar } from "./CategorySidebar";
+import { Hero3DPriceStage, buildHeroShowcaseItems } from "./Hero3DPriceStage";
 import { ProductGridCard, ProductListRow } from "./ProductCards";
 import { ProductCardSkeleton } from "./ProductCardSkeleton";
 import { ProductDrawer } from "./ProductDrawer";
 import { SearchAutocomplete } from "./SearchAutocomplete";
 import { SearchChatSidebar } from "./SearchChatSidebar";
 import { SearchToolbar } from "./SearchToolbar";
+import { StoreBadge } from "./StoreBadge";
 
 interface SearchPanelProps {
   externalQuery: { text: string; category: string; nonce: number } | null;
@@ -40,16 +45,11 @@ interface RecentSearch {
   hits: number;
 }
 
-const MONITORED_STORES = [
-  "Falabella",
-  "Ripley",
-  "Promart",
-  "Oechsle",
-  "PlazaVea",
-  "Metro",
-  "Wong",
-  "Coolbox",
-];
+const AI_QUICK_IDEAS = [
+  { label: "Mejor laptop calidad-precio con 16GB RAM", query: "laptop 16gb ram" },
+  { label: "Celular para juegos por menos de S/ 1,500", query: "celular gamer" },
+  { label: "Comparar precios de TV 55 pulgadas", query: "televisor 55 pulgadas" },
+] as const;
 
 export function SearchPanel({
   externalQuery,
@@ -74,6 +74,8 @@ export function SearchPanel({
   const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [recentSearches, setRecentSearches] = useState<RecentSearch[]>([]);
+  const [homeDrops, setHomeDrops] = useState<DropItem[]>([]);
+  const [homeCatalog, setHomeCatalog] = useState<CatalogItem[]>([]);
 
   const [tierFilter, setTierFilter] = useState<"all" | MatchTier>("all");
   const [storeFilter, setStoreFilter] = useState<string>("all");
@@ -92,6 +94,14 @@ export function SearchPanel({
 
   useEffect(() => {
     loadRecent();
+    fetch(`${API_URL}/api/drops`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setHomeDrops(d?.facts?.top_drops || []))
+      .catch(() => setHomeDrops([]));
+    fetch(`${API_URL}/api/products?limit=24`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setHomeCatalog(d?.items || []))
+      .catch(() => setHomeCatalog([]));
   }, [loadRecent]);
 
   const runSearch = useCallback(
@@ -259,9 +269,80 @@ export function SearchPanel({
     });
   }, [groupedAll, tierFilter, storeFilter, localDeptFilter, sortBy]);
 
+  const heroShowcaseItems = useMemo(
+    () => buildHeroShowcaseItems(homeDrops, homeCatalog),
+    [homeDrops, homeCatalog]
+  );
+
+  const featuredHomeGroups = useMemo<ProductGroup[]>(() => {
+    const byUrl = new Map(homeCatalog.map((c) => [c.url, c]));
+    const groups: ProductGroup[] = [];
+
+    for (const d of homeDrops) {
+      const cat = byUrl.get(d.url);
+      if (!cat?.image) continue;
+      const offer: LiveMatchItem = {
+        store: d.store,
+        name: d.name,
+        url: d.url,
+        price: d.price_now,
+        list_price: d.price_before,
+        currency: d.currency,
+        image: cat.image,
+        score: 100,
+        match_tier: "exact",
+        matched_specs: [],
+        missing_specs: [],
+      };
+      groups.push({
+        key: `drop:${cat.id}`,
+        primary: offer,
+        offers: [offer],
+        bestPrice: d.price_now,
+        maxPrice: d.price_before > d.price_now ? d.price_before : d.price_now,
+        bestScore: 100,
+        bestTier: "exact",
+      });
+      if (groups.length >= 4) return groups;
+    }
+
+    for (const c of homeCatalog) {
+      if (!c.image || groups.some((g) => g.primary.url === c.url)) continue;
+      const prev =
+        c.series && c.series.length > 1 ? Math.max(...c.series.map((p) => p.price)) : null;
+      const offer: LiveMatchItem = {
+        store: c.store,
+        name: c.name,
+        url: c.url,
+        price: c.latest_price,
+        list_price: prev && prev > c.latest_price ? prev : null,
+        currency: c.currency,
+        image: c.image,
+        score: 100,
+        match_tier: "exact",
+        matched_specs: [],
+        missing_specs: [],
+      };
+      groups.push({
+        key: `cat:${c.id}`,
+        primary: offer,
+        offers: [offer],
+        bestPrice: c.latest_price,
+        maxPrice: prev && prev > c.latest_price ? prev : c.latest_price,
+        bestScore: 100,
+        bestTier: "exact",
+      });
+      if (groups.length >= 4) break;
+    }
+    return groups;
+  }, [homeDrops, homeCatalog]);
+
   const selectedGroup = useMemo(
-    () => groupedAll.find((g) => g.key === selectedGroupKey) || null,
-    [groupedAll, selectedGroupKey]
+    () =>
+      groupedAll.find((g) => g.key === selectedGroupKey) ||
+      featuredHomeGroups.find((g) => g.key === selectedGroupKey) ||
+      null,
+    [groupedAll, featuredHomeGroups, selectedGroupKey]
   );
 
   const availableStores = useMemo(
@@ -325,68 +406,135 @@ export function SearchPanel({
 
   if (showInitialHero) {
     return (
-      <div className="mx-auto max-w-5xl pt-6 pb-10 sm:pt-10">
-        <div className="mx-auto max-w-3xl text-center">
-          <h1 className="text-2xl font-bold tracking-tight text-balance text-ink sm:text-3xl">
-            Compara precios reales en el retail peruano
-          </h1>
-          <p className="mt-2 text-sm text-ink-secondary">
-            Consulta en simultáneo ofertas online y con tarjeta en las principales tiendas del Perú.
-          </p>
+      <div className="relative overflow-hidden pt-4 pb-12 sm:pt-8">
+        {/* Fondo arquitectónico sutil */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 -top-24 -z-10 h-[460px]"
+          style={{
+            backgroundImage:
+              "radial-gradient(ellipse 65% 55% at 60% 0%, rgba(15,118,110,0.10), transparent 70%), radial-gradient(#cbd5e1 1px, transparent 1px)",
+            backgroundSize: "100% 100%, 24px 24px",
+            maskImage: "linear-gradient(to bottom, black 55%, transparent 100%)",
+          }}
+        />
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              onTriggerSearch(searchInput, activeCategory);
-            }}
-            className="mt-5 flex flex-col gap-2 sm:flex-row"
-          >
-            <SearchAutocomplete
-              size="hero"
-              value={searchInput}
-              category={activeCategory}
-              onChange={onSearchInputChange}
-              onSelect={(text) => onTriggerSearch(text, "all")}
-            />
-            <button
-              type="submit"
-              className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-5 text-sm font-semibold whitespace-nowrap text-white shadow-card transition hover:bg-brand-hover"
+        {/* 1. Hero Split Asimétrico con Escenario 3D */}
+        <section className="mx-auto grid max-w-[1400px] grid-cols-1 items-center gap-8 lg:grid-cols-12">
+          <div className={heroShowcaseItems.length > 0 ? "lg:col-span-7" : "mx-auto max-w-3xl text-center lg:col-span-12"}>
+            <h1 className="text-3xl font-bold tracking-tight text-balance text-ink sm:text-4xl">
+              Compara precios reales en el retail peruano.
+            </h1>
+            <p className="mt-2.5 max-w-2xl text-sm leading-relaxed text-ink-secondary sm:text-[15px]">
+              Encuentra el mejor precio online y con tarjeta en segundos, consulta fichas técnicas
+              y analiza opciones con el Asistente IA.
+            </p>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onTriggerSearch(searchInput, activeCategory);
+              }}
+              className="mt-5 flex flex-col gap-2 sm:flex-row"
             >
-              <span>Consultar</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </form>
+              <SearchAutocomplete
+                size="hero"
+                value={searchInput}
+                category={activeCategory}
+                onChange={onSearchInputChange}
+                onSelect={(text) => onTriggerSearch(text, "all")}
+              />
+              <button
+                type="submit"
+                className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-xl bg-brand px-5 text-sm font-semibold whitespace-nowrap text-white shadow-card transition hover:bg-brand-hover"
+              >
+                <span>Consultar</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </form>
 
-          <div className="mt-3.5 flex flex-wrap justify-center gap-1.5">
-            {RETAIL_CATEGORIES.map((c) => {
-              const selected = activeCategory === c.id;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => {
-                    onCategoryChange(c.id);
-                    if (searchInput.trim().length >= 2) {
-                      onTriggerSearch(searchInput, c.id);
-                    } else if (c.defaultQuery) {
-                      onTriggerSearch(c.defaultQuery, c.id);
-                    }
-                  }}
-                  className={`h-8 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition ${
-                    selected
-                      ? "border-ink bg-ink text-white"
-                      : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink"
-                  }`}
-                >
-                  {c.label}
-                </button>
-              );
-            })}
+            <div className="mt-3.5 flex flex-wrap gap-1.5">
+              {RETAIL_CATEGORIES.map((c) => {
+                const selected = activeCategory === c.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      onCategoryChange(c.id);
+                      if (searchInput.trim().length >= 2) {
+                        onTriggerSearch(searchInput, c.id);
+                      } else if (c.defaultQuery) {
+                        onTriggerSearch(c.defaultQuery, c.id);
+                      }
+                    }}
+                    className={`h-8 rounded-lg border px-3 text-xs font-medium whitespace-nowrap transition ${
+                      selected
+                        ? "border-ink bg-ink text-white"
+                        : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink"
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Franja horizontal con monogramas reales de las 8 tiendas */}
+            <div className="mt-5 flex flex-wrap items-center gap-1.5">
+              {[
+                "Falabella",
+                "Ripley",
+                "Promart",
+                "Oechsle",
+                "PlazaVea",
+                "Metro",
+                "Wong",
+                "Coolbox",
+              ].map((st) => (
+                <StoreBadge key={st} bestStore={st} variant="inline" />
+              ))}
+            </div>
           </div>
-        </div>
 
-        <div className="mt-9 grid grid-cols-1 gap-5 lg:grid-cols-12">
-          <section className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card lg:col-span-8">
+          {heroShowcaseItems.length > 0 && (
+            <div className="lg:col-span-5">
+              <Hero3DPriceStage items={heroShowcaseItems} />
+            </div>
+          )}
+        </section>
+
+        {/* 2. Bajadas destacadas de hoy con fotos reales */}
+        {featuredHomeGroups.length > 0 && (
+          <section className="mx-auto mt-10 max-w-[1400px]">
+            <div className="mb-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <TrendingDown className="h-4 w-4 text-discount" />
+                <h2 className="text-sm font-bold tracking-tight text-ink sm:text-base">
+                  Bajadas destacadas de hoy
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenDrops}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline"
+              >
+                <span>Ver todas las bajadas</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {featuredHomeGroups.map((g) => (
+                <ProductGridCard key={g.key} group={g} onCompare={setSelectedGroupKey} />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 3. Bento inferior: Últimas búsquedas + Tarjeta oscura Asistente Analista */}
+        <section className="mx-auto mt-9 grid max-w-[1400px] grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="rounded-2xl border border-border-subtle bg-surface p-5 shadow-card lg:col-span-7">
             <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-ink-muted uppercase">
               <TrendingUp className="h-4 w-4 text-brand" />
               Últimas búsquedas y tendencias
@@ -398,17 +546,17 @@ export function SearchPanel({
                 categoría para comenzar.
               </p>
             ) : (
-              <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {recentSearches.map((r, idx) => (
                   <button
                     key={`${r.query}-${idx}`}
                     type="button"
                     onClick={() => onQuickQuery(r.query)}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-3.5 py-3 text-left transition hover:border-border-strong hover:shadow-card"
+                    className="flex items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 text-left transition hover:border-border-strong hover:shadow-card"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-semibold text-ink">{r.query}</div>
-                      <div className="mt-0.5 text-xs text-ink-muted tabular-nums">
+                      <div className="truncate text-[13px] font-semibold text-ink">{r.query}</div>
+                      <div className="mt-0.5 text-[11px] text-ink-muted tabular-nums">
                         {r.total} resultados
                       </div>
                     </div>
@@ -423,34 +571,42 @@ export function SearchPanel({
                 ))}
               </div>
             )}
-          </section>
+          </div>
 
-          <section className="flex flex-col justify-between rounded-2xl border border-border-subtle bg-surface p-5 shadow-card lg:col-span-4">
+          <div className="flex flex-col justify-between rounded-2xl bg-ink p-5 text-white shadow-card lg:col-span-5">
             <div>
-              <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-ink-muted uppercase">
-                <Store className="h-4 w-4 text-brand" />
-                Tiendas monitoreadas
+              <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-teal-300 uppercase">
+                <Sparkles className="h-4 w-4" />
+                Prueba el Asistente Analista
               </div>
-              <div className="mt-3.5 grid grid-cols-2 gap-x-3 gap-y-2 text-[13px] font-medium text-ink-secondary">
-                {MONITORED_STORES.map((st) => (
-                  <div key={st} className="flex items-center gap-2">
-                    <span className="h-1.5 w-1.5 rounded-full bg-brand/60" />
-                    <span>{st}</span>
-                  </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
+                Lanza una consulta y abre el panel IA para comparar fichas técnicas, gráficos y
+                alternativas reales.
+              </p>
+
+              <div className="mt-4 space-y-2">
+                {AI_QUICK_IDEAS.map((idea) => (
+                  <button
+                    key={idea.query}
+                    type="button"
+                    onClick={() => {
+                      setChatOpen(true);
+                      onQuickQuery(idea.query);
+                    }}
+                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-left text-xs font-medium text-white transition hover:border-teal-400/50 hover:bg-white/10"
+                  >
+                    <span className="truncate">{idea.label}</span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-teal-300" />
+                  </button>
                 ))}
               </div>
             </div>
+          </div>
+        </section>
 
-            <button
-              type="button"
-              onClick={onOpenDrops}
-              className="mt-5 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-border-subtle bg-surface-subtle px-3 text-xs font-semibold text-ink transition hover:border-border-strong hover:bg-surface-hover"
-            >
-              <span>Ver bajadas de hoy</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </section>
-        </div>
+        {selectedGroup && (
+          <ProductDrawer group={selectedGroup} onClose={() => setSelectedGroupKey(null)} />
+        )}
       </div>
     );
   }
