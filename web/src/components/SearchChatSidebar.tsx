@@ -3,11 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowUpRight, Cpu, Send, Sparkles, Trash2, X } from "lucide-react";
-import { API_URL, ChatBlock, ChatMessage, ProductGroup, formatPrice } from "@/lib/types";
+import { ArrowRight, ArrowUpRight, Cpu, Search, Send, Sparkles, Trash2, X } from "lucide-react";
+import { API_URL, ChatBlock, ChatMessage, ChatSpecMetric, ProductGroup, formatPrice } from "@/lib/types";
 import { saveProductGroup } from "@/lib/grouping";
 import { PriceDisplay } from "./PriceDisplay";
 import { StoreBadge } from "./StoreBadge";
+
+const CHAT_STORAGE_KEY = "pricewatch:chat_history";
 
 function cleanAnswerText(text: string): string {
   return text.replace(/\s*\(\s*idx\s*\d+\s*\)/gi, "").trim();
@@ -17,6 +19,7 @@ interface SearchChatSidebarProps {
   query: string;
   groups: ProductGroup[];
   onClose: () => void;
+  onSearchSuggestion: (query: string) => void;
 }
 
 function truncateChars(text: string, maxLen: number): string {
@@ -47,9 +50,9 @@ function PriceBarsSvg({
   const minEffective = Math.min(
     ...bars.map((b) => (b.card_price && b.card_price < b.price ? b.card_price : b.price))
   );
-  const rowH = 52;
-  const svgH = bars.length * rowH + 8;
   const hasAnyCard = bars.some((b) => b.card_price && b.card_price < b.price);
+  const rowH = hasAnyCard ? 58 : 50;
+  const svgH = bars.length * rowH + 8;
 
   const activeBar = hoveredIdx !== null ? bars[hoveredIdx] : null;
   const activeSavings = activeBar
@@ -103,8 +106,9 @@ function PriceBarsSvg({
               onMouseLeave={() => setHoveredIdx(null)}
             >
               <title>{b.label}</title>
+              <rect x="0" y={y} width="340" height={rowH} fill="transparent" />
               <text x="0" y={y + 12} fill="#0f172a" fontSize="11" fontWeight="600">
-                {truncateChars(b.label, 34)}
+                {truncateChars(b.label, 28)}
               </text>
               <text
                 x="340"
@@ -130,11 +134,10 @@ function PriceBarsSvg({
 
               {isCardWin && b.card_price && (
                 <>
-                  <rect x="0" y={y + 31} width={cardW} height="6" rx="3" fill="#be123c" />
+                  <rect x="0" y={y + 30} width={cardW} height="6" rx="3" fill="#be123c" />
                   <text
-                    x="340"
-                    y={y + 37}
-                    textAnchor="end"
+                    x="0"
+                    y={y + 47}
                     fill="#64748b"
                     fontSize="9.5"
                     style={{ fontVariantNumeric: "tabular-nums" }}
@@ -148,13 +151,19 @@ function PriceBarsSvg({
         })}
       </svg>
 
-      {activeSavings > 0.5 && bars.length > 1 && (
-        <div className="mt-2 border-t border-border-subtle pt-1.5 text-[11px] text-ink-secondary tabular-nums">
-          {activeBar ? truncateChars(activeBar.label, 24) : "Mejor opción"} ahorra{" "}
-          <strong className="font-semibold text-discount">
-            {formatPrice(bars[0].currency, activeSavings)}
-          </strong>{" "}
-          frente al más alto en gráfico.
+      {bars.length > 1 && (
+        <div className="mt-2 truncate border-t border-border-subtle pt-1.5 text-[11px] text-ink-secondary tabular-nums">
+          {activeSavings > 0.5 ? (
+            <>
+              {activeBar ? truncateChars(activeBar.label, 22) : "Mejor opción"} ahorra{" "}
+              <strong className="font-semibold text-discount">
+                {formatPrice(bars[0].currency, activeSavings)}
+              </strong>{" "}
+              frente al más alto.
+            </>
+          ) : (
+            <span>Precio más alto de la comparativa.</span>
+          )}
         </div>
       )}
     </div>
@@ -292,18 +301,98 @@ function DecisionDiagramSvg({
   );
 }
 
+const SPEC_BAR_COLORS = [
+  { dot: "bg-brand", bar: "bg-brand", text: "text-brand" },
+  { dot: "bg-blue-600", bar: "bg-blue-600", text: "text-blue-700" },
+  { dot: "bg-amber-600", bar: "bg-amber-600", text: "text-amber-700" },
+] as const;
+
+function SpecBarsView({
+  title,
+  models,
+  metrics,
+}: {
+  title: string;
+  models: string[];
+  metrics: ChatSpecMetric[];
+}) {
+  return (
+    <div className="rounded-xl border border-border-subtle bg-surface p-3">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold text-ink">{title}</span>
+        <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-ink-secondary">
+          {models.map((model, idx) => {
+            const c = SPEC_BAR_COLORS[idx % SPEC_BAR_COLORS.length];
+            return (
+              <span key={`${model}-${idx}`} className="inline-flex items-center gap-1 font-medium">
+                <span className={`h-2 w-2 rounded-[2px] ${c.dot}`} />
+                <span className="max-w-[115px] truncate">{model}</span>
+              </span>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        {metrics.map((metric, mIdx) => {
+          const maxScore = Math.max(...metric.scores);
+          return (
+            <div key={`${metric.label}-${mIdx}`} className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-ink">{metric.label}</div>
+              <div className="space-y-1">
+                {models.map((_, idx) => {
+                  const score = metric.scores[idx] ?? 0;
+                  const note = metric.notes?.[idx] || "";
+                  const c = SPEC_BAR_COLORS[idx % SPEC_BAR_COLORS.length];
+                  const isLeader = score >= maxScore && metric.scores.filter((s) => s === maxScore).length === 1;
+                  return (
+                    <div key={idx} className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <div className="h-2 flex-1 overflow-hidden rounded-full bg-surface-subtle">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${c.bar}`}
+                            style={{ width: `${Math.max(6, Math.min(100, score))}%` }}
+                          />
+                        </div>
+                        <span
+                          className={`w-7 shrink-0 text-right text-[11px] tabular-nums ${
+                            isLeader ? `font-bold ${c.text}` : "font-medium text-ink-secondary"
+                          }`}
+                        >
+                          {score}
+                        </span>
+                      </div>
+                      {note && (
+                        <div className="truncate text-[10.5px] text-ink-muted">{note}</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function ChatBlockView({
   block,
   groupByKey,
+  onSearchSuggestion,
 }: {
   block: ChatBlock;
   groupByKey: Map<string, ProductGroup>;
+  onSearchSuggestion: (query: string) => void;
 }) {
   if (block.type === "chart") {
+    if (!Array.isArray(block.bars) || block.bars.length === 0) return null;
     return <PriceBarsSvg title={block.title} bars={block.bars} />;
   }
 
   if (block.type === "diagram") {
+    if (!Array.isArray(block.branches) || block.branches.length === 0) return null;
     return (
       <DecisionDiagramSvg
         title={block.title}
@@ -315,13 +404,15 @@ function ChatBlockView({
   }
 
   if (block.type === "cards") {
+    const cardItems = Array.isArray(block.items) ? block.items : [];
+    if (cardItems.length === 0) return null;
     return (
       <div className="space-y-2">
         <div className="text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
           {block.title}
         </div>
         <div className="space-y-2">
-          {block.items.map((item) => {
+          {cardItems.map((item) => {
             const grp = item.key ? groupByKey.get(item.key) : undefined;
             return (
               <div
@@ -393,6 +484,62 @@ function ChatBlockView({
     );
   }
 
+  if (block.type === "spec_bars") {
+    const models = Array.isArray(block.models) ? block.models : [];
+    const metrics = Array.isArray(block.metrics) ? block.metrics : [];
+    if (models.length < 2 || metrics.length === 0) return null;
+    return <SpecBarsView title={block.title} models={models} metrics={metrics} />;
+  }
+
+  if (block.type === "suggestions") {
+    const suggItems = Array.isArray(block.items) ? block.items : [];
+    if (suggItems.length === 0) return null;
+    return (
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+          {block.title}
+        </div>
+        <div className="space-y-1.5">
+          {suggItems.map((item, idx) => (
+            <button
+              key={`${item.query}-${idx}`}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                const clean = item.query.replace(/^["']|["']$/g, "").trim();
+                if (clean.length >= 2) onSearchSuggestion(clean);
+              }}
+              className="flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-xl border border-border-subtle bg-surface px-3 py-2 text-left transition hover:border-brand hover:bg-brand-soft/40 active:scale-[0.99]"
+            >
+              <div className="flex min-w-0 flex-1 items-start gap-2">
+                <Search className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-semibold text-ink">{item.query}</div>
+                  {item.reason && (
+                    <div className="mt-0.5 line-clamp-2 text-[11px] text-ink-secondary">
+                      {item.reason}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-brand" />
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (block.type !== "table") {
+    return null;
+  }
+
+  const headers = Array.isArray(block.headers) ? block.headers : [];
+  const rows = Array.isArray(block.rows) ? block.rows : [];
+  if (headers.length === 0 || rows.length === 0) {
+    return null;
+  }
+
   return (
     <div className="space-y-1.5">
       <div className="text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
@@ -402,7 +549,7 @@ function ChatBlockView({
         <table className="w-full text-left text-[11.5px]">
           <thead className="border-b border-border-subtle bg-surface-subtle/80 text-[10px] font-semibold tracking-wider text-ink-secondary uppercase">
             <tr>
-              {block.headers.map((h, i) => (
+              {headers.map((h, i) => (
                 <th
                   key={`${h}-${i}`}
                   className={`px-2.5 py-1.5 whitespace-nowrap ${
@@ -415,16 +562,16 @@ function ChatBlockView({
             </tr>
           </thead>
           <tbody className="divide-y divide-border-subtle/70">
-            {block.rows.map((row, rIdx) => (
+            {rows.map((row, rIdx) => (
               <tr key={rIdx}>
                 {row.map((cell, cIdx) => {
                   const isNumeric = /^S\/\s|\d+%$/.test(cell.trim());
                   return (
                     <td
                       key={cIdx}
-                      className={`px-2.5 py-1.5 ${
+                      className={`px-2.5 py-2 align-top leading-snug ${
                         cIdx === 0
-                          ? "sticky left-0 bg-surface font-medium text-ink"
+                          ? "sticky left-0 bg-surface font-semibold text-ink"
                           : isNumeric
                             ? "text-right font-mono text-ink tabular-nums"
                             : "text-ink-secondary"
@@ -443,8 +590,14 @@ function ChatBlockView({
   );
 }
 
-export function SearchChatSidebar({ query, groups, onClose }: SearchChatSidebarProps) {
+export function SearchChatSidebar({
+  query,
+  groups,
+  onClose,
+  onSearchSuggestion,
+}: SearchChatSidebarProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [hydrated, setHydrated] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
@@ -452,8 +605,33 @@ export function SearchChatSidebar({ query, groups, onClose }: SearchChatSidebarP
   const groupByKey = new Map(groups.map((g) => [g.key, g]));
 
   useEffect(() => {
-    setMessages([]);
-  }, [query]);
+    try {
+      const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setMessages(parsed.slice(-40));
+        }
+      }
+    } catch {
+      // Ignorar errores de lectura de localStorage
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      if (messages.length === 0) {
+        localStorage.removeItem(CHAT_STORAGE_KEY);
+      } else {
+        localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(messages.slice(-40)));
+      }
+    } catch {
+      // Ignorar si localStorage está lleno o bloqueado
+    }
+  }, [messages, hydrated]);
 
   useEffect(() => {
     if (messages.length === 0 && !loading) return;
@@ -463,9 +641,18 @@ export function SearchChatSidebar({ query, groups, onClose }: SearchChatSidebarP
     }
   }, [messages, loading]);
 
+  const clearHistory = () => {
+    setMessages([]);
+    try {
+      localStorage.removeItem(CHAT_STORAGE_KEY);
+    } catch {
+      // Ignorar
+    }
+  };
+
   const sendQuestion = async (rawQuestion: string) => {
     const q = rawQuestion.trim();
-    if (!q || loading || groups.length === 0) return;
+    if (!q || loading) return;
 
     const historyPayload = messages.slice(-4).map((m) => ({ role: m.role, text: m.text }));
     setMessages((prev) => [...prev, { role: "user", text: q }]);
@@ -544,7 +731,7 @@ export function SearchChatSidebar({ query, groups, onClose }: SearchChatSidebarP
           {messages.length > 0 && (
             <button
               type="button"
-              onClick={() => setMessages([])}
+              onClick={clearHistory}
               title="Limpiar chat"
               aria-label="Limpiar chat"
               className="flex h-7 w-7 items-center justify-center rounded-md text-ink-muted transition hover:bg-surface-subtle hover:text-ink"
@@ -584,7 +771,12 @@ export function SearchChatSidebar({ query, groups, onClose }: SearchChatSidebarP
             {m.blocks && m.blocks.length > 0 && (
               <div className="space-y-3 pt-1">
                 {m.blocks.map((blk, bIdx) => (
-                  <ChatBlockView key={bIdx} block={blk} groupByKey={groupByKey} />
+                  <ChatBlockView
+                    key={bIdx}
+                    block={blk}
+                    groupByKey={groupByKey}
+                    onSearchSuggestion={onSearchSuggestion}
+                  />
                 ))}
               </div>
             )}
@@ -610,13 +802,13 @@ export function SearchChatSidebar({ query, groups, onClose }: SearchChatSidebarP
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Pregunta sobre estos resultados..."
-            disabled={loading || groups.length === 0}
+            placeholder="Pregunta sobre estos resultados o pide sugerencias..."
+            disabled={loading}
             className="flex-1 bg-transparent px-2.5 py-1.5 text-[13px] text-ink placeholder:text-ink-muted focus:outline-none"
           />
           <button
             type="submit"
-            disabled={loading || !input.trim() || groups.length === 0}
+            disabled={loading || !input.trim()}
             aria-label="Enviar consulta"
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand text-white transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-40"
           >

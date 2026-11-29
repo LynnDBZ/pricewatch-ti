@@ -69,6 +69,23 @@ function ProductDetailInner() {
   const [histories, setHistories] = useState<StoreHistory[]>([]);
   const [selectedStoreIdx, setSelectedStoreIdx] = useState(0);
   const [loadingHistory, setLoadingHistory] = useState(true);
+  const [backHref, setBackHref] = useState("/");
+
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem("pricewatch:lastSearch");
+      if (raw) {
+        const parsed = JSON.parse(raw) as { q?: string; cat?: string };
+        if (parsed.q && parsed.q.trim().length >= 2) {
+          const params = new URLSearchParams({ q: parsed.q.trim() });
+          if (parsed.cat && parsed.cat !== "all") params.set("cat", parsed.cat);
+          setBackHref(`/?${params.toString()}`);
+        }
+      }
+    } catch {
+      // Ignorar si sessionStorage no está disponible
+    }
+  }, []);
 
   useEffect(() => {
     if (!key) {
@@ -178,7 +195,7 @@ function ProductDetailInner() {
         <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6">
           <div className="flex items-center gap-4">
             <Link
-              href="/"
+              href={backHref}
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-secondary transition hover:text-brand"
             >
               <ArrowLeft className="h-4 w-4" />

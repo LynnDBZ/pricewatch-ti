@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Store } from "lucide-react";
 import { API_URL, HealthStatus, RETAIL_CATEGORIES } from "@/lib/types";
 import { SearchPanel } from "@/components/SearchPanel";
@@ -10,19 +11,47 @@ import { DropsPanel } from "@/components/DropsPanel";
 
 type Tab = "search" | "catalog" | "drops";
 
-export default function HomePage() {
+function HomeInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlQuery = searchParams.get("q")?.trim() || "";
+  const urlCat = searchParams.get("cat")?.trim() || "all";
+
   const [tab, setTab] = useState<Tab>("search");
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [healthOpen, setHealthOpen] = useState(false);
-  const [searchInput, setSearchInput] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState<string>("all");
+  const [searchInput, setSearchInput] = useState(urlQuery);
+  const [selectedCategory, setSelectedCategory] = useState<string>(urlCat);
   const [submittedQuery, setSubmittedQuery] = useState<{
     text: string;
     category: string;
     nonce: number;
-  } | null>(null);
+  } | null>(urlQuery.length >= 2 ? { text: urlQuery, category: urlCat, nonce: 1 } : null);
 
   const healthRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (urlQuery.length >= 2) {
+      setTab("search");
+      setSearchInput(urlQuery);
+      setSelectedCategory(urlCat);
+      setSubmittedQuery((prev) =>
+        prev && prev.text === urlQuery && prev.category === urlCat
+          ? prev
+          : { text: urlQuery, category: urlCat, nonce: Date.now() }
+      );
+      try {
+        sessionStorage.setItem(
+          "pricewatch:lastSearch",
+          JSON.stringify({ q: urlQuery, cat: urlCat })
+        );
+      } catch {
+        // Ignorar si sessionStorage no está disponible
+      }
+    } else if (!urlQuery) {
+      setSubmittedQuery(null);
+    }
+  }, [urlQuery, urlCat]);
 
   useEffect(() => {
     fetch(`${API_URL}/health`)
@@ -47,9 +76,20 @@ export default function HomePage() {
     const finalQuery = clean.length >= 2 ? clean : fallback;
     if (finalQuery.length < 2) return;
     setTab("search");
-    setSearchInput(clean);
+    setSearchInput(clean || finalQuery);
     setSelectedCategory(cat);
     setSubmittedQuery({ text: finalQuery, category: cat, nonce: Date.now() });
+    try {
+      sessionStorage.setItem("pricewatch:lastSearch", JSON.stringify({ q: finalQuery, cat }));
+    } catch {
+      // Ignorar si sessionStorage no está disponible
+    }
+    const params = new URLSearchParams({ q: finalQuery });
+    if (cat && cat !== "all") params.set("cat", cat);
+    const target = `/?${params.toString()}`;
+    if (urlQuery !== finalQuery || urlCat !== cat) {
+      router.push(target);
+    }
   };
 
   const resetToHome = () => {
@@ -57,6 +97,7 @@ export default function HomePage() {
     setSubmittedQuery(null);
     setSearchInput("");
     setSelectedCategory("all");
+    router.push("/");
   };
 
   const hasActiveSearch = tab === "search" && submittedQuery !== null;
@@ -235,5 +276,13 @@ export default function HomePage() {
         {tab === "drops" && <DropsPanel />}
       </main>
     </div>
+  );
+}
+
+export default function HomePage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-canvas" />}>
+      <HomeInner />
+    </Suspense>
   );
 }

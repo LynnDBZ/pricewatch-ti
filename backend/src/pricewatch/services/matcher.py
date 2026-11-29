@@ -285,7 +285,7 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
         item_dept = detect_department(f"{item.name} {item.raw_specs or ''}")
         if item_dept != "otros" and item_dept != parsed.target_category:
             return None
-    elif parsed.target_category in ("laptop", "celular"):
+    elif parsed.target_category in ("laptop", "celular", "tablet"):
         if item_specs.category in {"auriculares", "monitor", "motherboard", "gpu", "accesorio"}:
             return None
         if item_specs.category != parsed.target_category and item_specs.category != "producto":
@@ -337,7 +337,7 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
     model_bigrams = [
         f"{parsed.core_tokens[i - 1]} {t}"
         for i, t in enumerate(parsed.core_tokens)
-        if i > 0 and t.isdigit() and len(t) <= 2
+        if i > 0 and t.isdigit() and len(t) <= 2 and int(t) <= 25
     ]
     has_model_bigram = all(_contains_alias(title_norm, bg) for bg in model_bigrams)
 
@@ -349,15 +349,18 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
         score = min(score, 74.0)
 
     # Reglas 1 y 2: degradar accesorios/juguetes y frases preposicionales ('para/de laptop') a related
+    title_head_words = set(title_norm.split("+")[0].split())
+    raw_specs_norm = normalize_text(item.raw_specs or "")
     is_prep_accessory = not parsed.allow_accessories and _has_prepositional_core_noun(
         title_norm, parsed.core_tokens
     )
-    full_words = set(full_norm.split())
     is_dict_accessory = not parsed.allow_accessories and bool(
-        (full_words & ACCESSORY_WORDS) or STORE_ACCESSORY_CAT_RE.search(full_norm)
+        (title_head_words & ACCESSORY_WORDS) or STORE_ACCESSORY_CAT_RE.search(raw_specs_norm)
     )
     is_toy = not parsed.allow_toys and bool(
-        (full_words & TOY_WORDS) or re.search(r"\b(?:juguetes?|infantil(?:es)?)\b", full_norm)
+        (title_head_words & TOY_WORDS)
+        or (set(raw_specs_norm.split()) & TOY_WORDS)
+        or re.search(r"\b(?:juguetes?|infantil(?:es)?)\b", full_norm)
     )
 
     forced_related = False

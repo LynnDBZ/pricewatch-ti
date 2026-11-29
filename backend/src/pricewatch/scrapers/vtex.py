@@ -200,7 +200,7 @@ def _extract_vtex_raw_specs(p: dict) -> str | None:
     if desc:
         clean_desc = _clean_spec_text(desc)
         if clean_desc:
-            parts.append(clean_desc[:600])
+            parts.append(clean_desc[:1000])
     return " | ".join(parts) if parts else None
 
 

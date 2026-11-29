@@ -108,7 +108,14 @@ async def _apply_ai_specs(
                 dept = detect_department(f"{it['name']} {cat}")
                 if dept != "otros" and dept != parsed.target_category:
                     continue
-            elif parsed.target_category in ("laptop", "celular") and cat not in (parsed.target_category, "producto", "otro"):
+            elif parsed.target_category in ("laptop", "celular", "tablet") and cat in (
+                "accesorio",
+                "auriculares",
+                "monitor",
+                "motherboard",
+                "gpu",
+                "juguete",
+            ):
                 continue
             it = {**it, "specs": ai_spec}
         it.pop("raw_specs", None)

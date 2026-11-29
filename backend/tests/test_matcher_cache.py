@@ -56,6 +56,25 @@ def test_extract_specs_fast_organizes_raw_store_text():
     assert specs.os and "Windows 11" in specs.os
 
 
+def test_extract_specs_fast_reads_oechsle_description_prose():
+    desc = (
+        "Capacidad de almacenamiento: 128GB | Color: Gris | "
+        "Tablet Samsung GALAXY TAB S11 SM-X730 11 128GB 12GB Gris: "
+        "- 128GB de Memoria Interna. - 12GB de RAM. - Pantalla 11 pulgadas. "
+        "- Batería de 8400 mAh. - Cámara Trasera 13 MP. - Cámara Frontal 12 MP. "
+        "- Sistema Operativo: Android 16. - Procesador: Mediatek Dimensity 9400+."
+    )
+    specs = extract_specs_fast("Tablet Samsung Galaxy Tab S11 SM-X730 11 128GB 12GB Gris", desc)
+    assert specs.cpu and "Dimensity 9400+" in specs.cpu
+    assert specs.ram == "12GB"
+    assert specs.storage == "128GB"
+    assert specs.os == "Android 16"
+    assert specs.attributes
+    assert specs.attributes.get("Batería") == "8400 mAh"
+    assert specs.attributes.get("Cámara trasera") == "13 MP"
+    assert specs.attributes.get("Cámara frontal") == "12 MP"
+
+
 def test_parse_accessory_query_keeps_accessories():
     pq = parse_query("Mochila ROG 16")
     assert pq.allow_accessories is True
@@ -195,5 +214,20 @@ def test_explicit_accessory_query_allows_accessories() -> None:
     assert pq.allow_accessories is True
     items = [Item("Wong", "Soporte Plegable Kuzler de Laptop", "https://t.test/sop", 29.0, "PEN")]
     ranked = rank_items(items, pq)
+    assert len(ranked) == 1
+    assert ranked[0].match_tier == "exact"
+
+
+def test_tablet_galaxy_tab_not_misclassified_as_celular() -> None:
+    pq = parse_query("TABLET SAMSUNG GALAXY TAB S9")
+    assert pq.target_category == "tablet"
+    tab = Item(
+        "Oechsle",
+        "TABLET SAMSUNG GALAXY TAB S9 11 256GB WIFI S PEN - BEIGE",
+        "https://www.oechsle.pe/tablet-samsung-galaxy-tab-s9-11-256gb-wifi-s-pen-beige-1001796257/p",
+        4479.0,
+        "PEN",
+    )
+    ranked = rank_items([tab], pq)
     assert len(ranked) == 1
     assert ranked[0].match_tier == "exact"

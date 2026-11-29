@@ -33,6 +33,9 @@ CPU_PATTERNS = [
     re.compile(r"(core\s+i[3579](?:\s*-\s*\w+|\s+\w+)?)", re.IGNORECASE),
     re.compile(r"(chip\s+m[1-9](?:\s+(?:pro|max|ultra))?)", re.IGNORECASE),
     re.compile(r"\b(m[1-9](?:\s+(?:pro|max|ultra))?)\b", re.IGNORECASE),
+    re.compile(r"\b((?:mediatek\s+)?dimensity\s+\d+\+?)", re.IGNORECASE),
+    re.compile(r"\b((?:qualcomm\s+)?snapdragon\s+[a-z0-9]+(?:\s+gen\s*\d+)?)", re.IGNORECASE),
+    re.compile(r"\b(mediatek\s+helio\s+[a-z]\d+|exynos\s+\d+)\b", re.IGNORECASE),
 ]
 
 GPU_PATTERN = re.compile(r"\b((?:nvidia\s+geforce\s+)?(?:rtx|gtx|rx)\s*\d{3,4}(?:\s*(?:ti|super|xt|m))?(?:\s+\d+\s*gb)?)", re.IGNORECASE)
@@ -42,16 +45,17 @@ RAM_PATTERN = re.compile(
     re.IGNORECASE,
 )
 STORAGE_PATTERN = re.compile(
-    r"\b(\d+(?:\.\d+)?\s*(?:tb|gb))\s*(?:ssd|hdd|nvme|m\.2)\b|"
-    r"\b(?:capacidad\s+del\s+disco\s+duro|ssd|hdd|nvme)\s*:?\s*(\d+(?:\.\d+)?\s*(?:tb|gb))\b",
+    r"\b(\d+(?:\.\d+)?\s*(?:tb|gb))\s*(?:de\s*)?(?:ssd|hdd|nvme|m\.2|memoria\s+interna|almacenamiento|rom)\b|"
+    r"\b(?:capacidad\s+del\s+disco\s+duro|memoria\s+interna|almacenamiento|ssd|hdd|nvme)\s*:?\s*(\d+(?:\.\d+)?\s*(?:tb|gb))\b",
     re.IGNORECASE,
 )
 SCREEN_PATTERN = re.compile(
-    r"\b(1[1-8](?:\.\d)?\s*(?:\"|pulgadas?|''|fhd|wuxga|2\.5k|qhd|oled)?(?:\s+\d{2,3}\s*hz)?)",
+    r"\b(1[0-8](?:\.\d)?\s*(?:\"|pulgadas?|''|fhd|wuxga|2\.5k|qhd|oled)?(?:\s+\d{2,3}\s*hz)?)",
     re.IGNORECASE,
 )
 OS_PATTERN = re.compile(
-    r"\b(windows\s+1[01](?:\s+(?:home|pro))?|w1[01]|macos|freedos|linux)\b",
+    r"\b(windows\s+1[01](?:\s+(?:home|pro))?|w1[01]|macos|freedos|linux|"
+    r"android\s*\d{1,2}|ipados\s*\d{0,2}|ios\s+\d{1,2}|harmonyos)\b",
     re.IGNORECASE,
 )
 
@@ -85,6 +89,8 @@ def detect_category(title: str) -> str:
             return cat
     if re.search(r"\b(?:laptop|notebook|ultrabook|macbook|chromebook|portatil)\b", low):
         return "laptop"
+    if re.search(r"\b(?:tablet|tablets|ipad|galaxy\s+tab)\b", low):
+        return "tablet"
     if re.search(r"\b(?:iphone|samsung\s+galaxy|xiaomi|redmi|motorola|celular|smartphone)\b", low):
         return "celular"
     return "producto"
@@ -297,8 +303,33 @@ def extract_specs_fast(title: str, raw_specs: str | None = None) -> ProductSpecs
             if canonical not in attributes and len(attributes) < 24:
                 attributes[canonical] = v_clean[:120]
 
+    if cpu and "Procesador" not in attributes:
+        attributes["Procesador"] = cpu
+    if ram and "Memoria RAM" not in attributes:
+        attributes["Memoria RAM"] = ram
+    if storage and "Almacenamiento" not in attributes:
+        attributes["Almacenamiento"] = storage
     if screen and "Pantalla" not in attributes:
         attributes["Pantalla"] = screen
+    if os_name and "Sistema operativo" not in attributes:
+        attributes["Sistema operativo"] = os_name
+    mbat = re.search(r"\b(\d{4,5}\s*mah)\b", source, re.IGNORECASE)
+    if mbat and "Batería" not in attributes:
+        attributes["Batería"] = " ".join(mbat.group(1).split())
+    mcam_rear = re.search(
+        r"\bc[aá]mara\s+(?:trasera|principal)\s*(?:de)?\s*:?\s*(\d{1,3}\s*mp)\b",
+        source,
+        re.IGNORECASE,
+    )
+    if mcam_rear and "Cámara trasera" not in attributes and "Cámara principal" not in attributes:
+        attributes["Cámara trasera"] = mcam_rear.group(1).upper()
+    mcam_front = re.search(
+        r"\bc[aá]mara\s+frontal\s*(?:de)?\s*:?\s*(\d{1,3}\s*mp)\b",
+        source,
+        re.IGNORECASE,
+    )
+    if mcam_front and "Cámara frontal" not in attributes:
+        attributes["Cámara frontal"] = mcam_front.group(1).upper()
     mhz = re.search(r"\b(\d{2,3}\s*hz)\b", source, re.IGNORECASE)
     if mhz and "Frecuencia" not in attributes:
         attributes["Frecuencia"] = mhz.group(1).upper()

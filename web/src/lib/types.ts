@@ -197,11 +197,24 @@ export interface ChatDiagramBranch {
   key?: string | null;
 }
 
+export interface ChatSuggestionItem {
+  query: string;
+  reason?: string;
+}
+
+export interface ChatSpecMetric {
+  label: string;
+  scores: number[];
+  notes: string[];
+}
+
 export type ChatBlock =
   | { type: "cards"; title: string; items: ChatCardItem[] }
   | { type: "chart"; title: string; bars: ChatBar[] }
   | { type: "diagram"; title: string; root: string; branches: ChatDiagramBranch[] }
-  | { type: "table"; title: string; headers: string[]; rows: string[][] };
+  | { type: "table"; title: string; headers: string[]; rows: string[][] }
+  | { type: "spec_bars"; title: string; models: string[]; metrics: ChatSpecMetric[] }
+  | { type: "suggestions"; title: string; items: ChatSuggestionItem[] };
 
 export interface ChatMessage {
   role: "user" | "assistant";

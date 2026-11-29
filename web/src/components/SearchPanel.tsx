@@ -455,7 +455,7 @@ export function SearchPanel({
     );
   }
 
-  const splitChatActive = chatOpen && groupedAll.length > 0;
+  const splitChatActive = chatOpen && (groupedAll.length > 0 || loading);
 
   return (
     <div
@@ -614,6 +614,7 @@ export function SearchPanel({
             query={parsed?.core_query || externalQuery?.text || ""}
             groups={filteredGroups}
             onClose={() => setChatOpen(false)}
+            onSearchSuggestion={(q) => onQuickQuery(q)}
           />
         </div>
       )}
