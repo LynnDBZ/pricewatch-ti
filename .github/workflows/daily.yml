@@ -7,23 +7,29 @@ on:
 jobs:
   daily:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
+          cache-dependency-path: backend/pyproject.toml
       - run: pip install .
 
-      # Persistencia del historial entre ejecuciones (clave nueva por corrida, restaura la última)
+      # Respaldo SQLite si no se configuró DATABASE_URL (PostgreSQL externo)
       - uses: actions/cache@v4
         with:
-          path: data
+          path: backend/data
           key: pricewatch-db-${{ github.run_id }}
           restore-keys: pricewatch-db-
 
       - name: Ejecutar bot
         env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -34,8 +40,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: reporte-y-panel
+          name: reporte-y-datos
           path: |
-            reports/
-            docs/index.html
-            data/history.csv
+            backend/reports/
+            backend/data/history.csv

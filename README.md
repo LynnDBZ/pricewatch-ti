@@ -1,79 +1,68 @@
 # PriceWatch TI
 
-Bot que **vigila precios de laptops** en tiendas públicas, **guarda su historial**, **detecta bajadas** y envía cada día un **reporte redactado con IA** cuyas cifras se verifican por código.
+Plataforma full-stack de monitoreo de precios y búsqueda inteligente en vivo para tiendas de tecnología (Falabella, Ripley, Promart, Coolbox).
 
-Proyecto final · Herramientas de Desarrollo Profesional TIC · UTP
+## Estructura del monorepo
 
-## Cómo funciona
-
+```text
+├── backend/                     # API FastAPI + RPA + Core (despliegue en Render)
+│   ├── config/stores.yaml       # Tiendas y URLs de búsqueda
+│   ├── src/pricewatch/
+│   │   ├── api/                 # FastAPI + serializers + routes/ (search, catalog, system)
+│   │   ├── core/                # config, models, cache (Redis/Memoria), storage (SQLite/Postgres)
+│   │   ├── scrapers/            # cliente async/sync + extractores por tienda (falabella, ripley, vtex, html)
+│   │   ├── services/            # matcher inteligente, analyzer, reporter IA, notifier, simulate
+│   │   └── cli.py               # CLI (run, demo, report, serve)
+│   ├── tests/                   # Tests unitarios y de integración + fixtures
+│   ├── Dockerfile
+│   └── pyproject.toml
+├── web/                         # Frontend Next.js 15 + Tailwind (despliegue en Vercel)
+│   └── src/
+│       ├── app/                 # App Router
+│       ├── components/          # SearchPanel (SSE), CatalogPanel, DropsPanel, PriceChart
+│       └── lib/                 # Tipos y helpers
+├── .github/workflows/           # CI/CD (ci.yml) y cron diario (daily.yml)
+├── docker-compose.yml
+└── render.yaml
 ```
-stores.yaml ─► Scraper (RPA) ─► SQLite (historial) ─► Analyzer (calcula cifras)
-                                                          │
-                                  ┌───────────────────────┘
-                                  ▼
-                    IA redacta el resumen ─► Verificador de cifras ─► (si falla) plantilla
-                                  │
-                                  ▼
-              Reporte .md + correo + CSV (Excel/Sheets) + panel HTML
-```
 
-| Requisito del proyecto | Dónde está |
-|---|---|
-| **RPA** (web scraping) | `src/pricewatch/scraper.py` — respeta robots.txt, User-Agent propio, pausas y reintentos |
-| **IA** | `src/pricewatch/reporter.py` — la IA solo redacta; **no calcula** |
-| **Control contra datos inventados** | `reporter.verify()` — todo número del texto debe existir en los datos; si no, se descarta, se reintenta y finalmente se usa una plantilla |
-| **Historial propio** | `storage.py` (SQLite, un precio por producto por día) |
-| **Fuentes controladas** | `config/stores.yaml` — el usuario decide qué tiendas vigilar |
-| **Acción automática** | `.github/workflows/daily.yml` (cron diario) + correo SMTP |
-| **Integración** | CSV (`data/history.csv`), correo HTML y panel `docs/index.html` |
-| **DevOps** | `Dockerfile`, `docker-compose.yml`, CI con lint + tests + build (`ci.yml`) |
+## Uso local rápido
 
-## Uso rápido (sin internet ni API key)
-
+### Opción directa (un solo comando)
 ```bash
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
+pip install -e "./backend[dev]"
+python run.py                                         # siembra demo si falta BD y levanta API (:8000) + Web (:3000)
+```
+Opciones útiles: `python run.py --backend-only`, `python run.py --demo`, `python run.py --scrape`.
+
+### 1. Backend + Demo (sin internet ni PostgreSQL)
+```bash
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -e "./backend[dev]"
+cd backend
 pytest -q
-pricewatch demo --no-llm          # historial simulado de 14 días + reporte
+pricewatch demo --no-llm                              # genera historial simulado en backend/data/pricewatch.db
+pricewatch serve --reload                             # levanta la API en http://localhost:8000
 ```
-Abre `docs/index.html` para ver el panel y `reports/AAAA-MM-DD.md` para el reporte.
 
-## Uso real
-
+### 2. Frontend (Next.js)
 ```bash
-cp .env.example .env              # completa ANTHROPIC_API_KEY y datos de correo
-export $(grep -v '^#' .env | xargs)
-pricewatch run                    # scrapea, guarda, analiza y genera el reporte
-pricewatch run --send-email       # además lo envía por correo
+cd web
+cp .env.example .env.local
+npm install
+npm run dev                                           # abre http://localhost:3000
 ```
-Sin `ANTHROPIC_API_KEY` el bot funciona igual con un resumen de plantilla.
 
-### Docker
+### 3. Docker
 ```bash
-docker compose up --build
+cp backend/.env.example backend/.env
+docker compose up --build                             # API en :8000
+docker compose --profile worker run --rm worker       # corrida diaria manual
 ```
 
-### Automatización diaria (GitHub Actions)
-1. Sube el repo a GitHub.
-2. En *Settings → Secrets and variables → Actions* crea: `ANTHROPIC_API_KEY`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_TO`.
-3. El flujo *Reporte diario* corre todos los días a las 07:00 (Perú) y conserva el historial con caché de Actions. También se puede lanzar a mano (*Run workflow*).
+## Despliegue en la nube
 
-## Tiendas incluidas (`config/stores.yaml`)
-| Tienda | Método | Notas |
-|---|---|---|
-| Falabella | datos `__NEXT_DATA__` de la página | precio vigente sin tarjeta (se ignora el precio CMR) |
-| Ripley | datos `__NEXT_DATA__` de la página | enlace canónico del producto |
-| Promart y Coolbox | API pública de catálogo VTEX | 50 productos por lote |
-| Sodimac | igual que Falabella | apagada por defecto (comparte vendedores con Falabella) |
-
-`min_price` descarta accesorios baratos que se cuelan en la búsqueda. Antes de agregar una tienda nueva,
-ejecuta `python probe.py "URL-de-la-lista-de-laptops"` para saber si se puede leer.
-
-## Agregar otra tienda
-Copia un bloque de `config/stores.yaml`. Según el tipo de tienda usa `next_falabella`, `next_ripley`, `vtex_api`
-o `css` (con selectores CSS; mira `demo_store()` en `config.py` como ejemplo). Revisa antes los términos de uso y el `robots.txt`.
-
-## Limitaciones
-- Funciona con páginas HTML estáticas; sitios que cargan precios con JavaScript necesitarían Playwright.
-- La verificación comprueba **cifras**, no que cada frase sea perfecta; por eso la tabla de bajadas se genera siempre por código.
-- El sitio de prueba tiene precios fijos: para ver bajadas usa `pricewatch demo`.
+- **Render (`render.yaml`):** despliega automáticamente desde `backend/` con `Dockerfile` y `healthCheckPath: /health`. Configura `DATABASE_URL`, `REDIS_URL`, `CORS_ORIGINS` y `ANTHROPIC_API_KEY`.
+- **Vercel (`web/`):** importa el repositorio con **Root Directory** = `web` y configura `NEXT_PUBLIC_API_URL` apuntando a tu URL de Render.
+- **GitHub Actions (`.github/workflows/daily.yml`):** ejecuta el bot diario desde `backend/` usando `DATABASE_URL`, `ANTHROPIC_API_KEY` y secretos `SMTP_*`.

@@ -1,0 +1,97 @@
+export type MatchTier = "exact" | "similar" | "related";
+
+export interface ParsedQueryInfo {
+  raw: string;
+  core_query: string;
+  fallback_query: string | null;
+  specs: string[];
+}
+
+export interface StoreStat {
+  store: string;
+  count: number;
+  elapsed_ms: number;
+  query_used: string;
+  error: string | null;
+}
+
+export interface LiveMatchItem {
+  store: string;
+  name: string;
+  url: string;
+  price: number;
+  currency: string;
+  image: string | null;
+  score: number;
+  match_tier: MatchTier;
+  matched_specs: string[];
+  missing_specs: string[];
+}
+
+export interface PricePoint {
+  day: string;
+  price: number;
+}
+
+export interface CatalogItem {
+  id: number;
+  store: string;
+  name: string;
+  url: string;
+  image: string | null;
+  currency: string;
+  latest_day: string;
+  latest_price: number;
+  prev_price: number;
+  min_price: number;
+  change_pct: number;
+  series: PricePoint[];
+}
+
+export interface DropItem {
+  name: string;
+  store: string;
+  url: string;
+  currency: string;
+  price_now: number;
+  price_before: number;
+  saving_amount: number;
+  change_pct: number;
+  lowest_in_window: boolean;
+  window_avg?: number;
+  vs_window_avg_pct?: number;
+}
+
+export interface DropsResponse {
+  date: string | null;
+  summary: string;
+  facts: {
+    date: string;
+    window_days: number;
+    threshold_pct: number;
+    products_tracked: number;
+    stores_tracked: number;
+    new_products: number;
+    drops_total: number;
+    rises_total: number;
+    top_drops: DropItem[];
+  } | null;
+}
+
+export interface HealthStatus {
+  status: string;
+  db_backend: string;
+  cache_backend: string;
+  stores_enabled: number;
+}
+
+export const API_URL =
+  process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") || "http://localhost:8000";
+
+export function formatPrice(currency: string, amount: number): string {
+  const symbol = currency === "PEN" ? "S/" : currency;
+  return `${symbol} ${amount.toLocaleString("es-PE", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}

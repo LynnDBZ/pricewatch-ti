@@ -1,0 +1,259 @@
+"""Historial dual: SQLite en local/tests y PostgreSQL cuando existe DATABASE_URL."""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+from .models import Item
+
+SQLITE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS products(
+  id INTEGER PRIMARY KEY,
+  store TEXT NOT NULL,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL UNIQUE,
+  image TEXT
+);
+CREATE TABLE IF NOT EXISTS prices(
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  price REAL NOT NULL,
+  currency TEXT NOT NULL,
+  PRIMARY KEY(product_id, day)
+);
+CREATE INDEX IF NOT EXISTS idx_prices_day ON prices(day);
+CREATE INDEX IF NOT EXISTS idx_products_store ON products(store);
+"""
+
+POSTGRES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS products(
+  id SERIAL PRIMARY KEY,
+  store TEXT NOT NULL,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL UNIQUE,
+  image TEXT
+);
+CREATE TABLE IF NOT EXISTS prices(
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  price DOUBLE PRECISION NOT NULL,
+  currency TEXT NOT NULL,
+  PRIMARY KEY(product_id, day)
+);
+CREATE INDEX IF NOT EXISTS idx_prices_day ON prices(day);
+CREATE INDEX IF NOT EXISTS idx_products_store ON products(store);
+"""
+
+
+def _is_postgres(target: str) -> bool:
+    return target.startswith(("postgresql://", "postgres://"))
+
+
+class Database:
+    def __init__(self, target: str = "data/pricewatch.db"):
+        self.target = target
+        self.backend = "postgres" if _is_postgres(target) else "sqlite"
+        if self.backend == "postgres":
+            import psycopg
+            from psycopg.rows import dict_row
+
+            self.conn = psycopg.connect(target, row_factory=dict_row)
+            with self.conn.cursor() as cur:
+                cur.execute(POSTGRES_SCHEMA)
+            self.conn.commit()
+        else:
+            if target != ":memory:":
+                Path(target).parent.mkdir(parents=True, exist_ok=True)
+            self.conn = sqlite3.connect(target, check_same_thread=False)
+            self.conn.row_factory = sqlite3.Row
+            self.conn.executescript(SQLITE_SCHEMA)
+
+    def _sql(self, query: str) -> str:
+        return query.replace("?", "%s") if self.backend == "postgres" else query
+
+    def _fetchall(self, query: str, params: tuple[Any, ...] = ()) -> list[Any]:
+        q = self._sql(query)
+        if self.backend == "postgres":
+            with self.conn.cursor() as cur:
+                cur.execute(q, params)
+                return cur.fetchall()
+        return self.conn.execute(q, params).fetchall()
+
+    def _fetchone(self, query: str, params: tuple[Any, ...] = ()) -> Any:
+        q = self._sql(query)
+        if self.backend == "postgres":
+            with self.conn.cursor() as cur:
+                cur.execute(q, params)
+                return cur.fetchone()
+        return self.conn.execute(q, params).fetchone()
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args) -> None:
+        self.close()
+
+    def save(self, items: list[Item], day: str) -> None:
+        if not items:
+            return
+        with self.conn:
+            for it in items:
+                if self.backend == "postgres":
+                    with self.conn.cursor() as cur:
+                        cur.execute(
+                            "INSERT INTO products(store,name,url,image) VALUES(%s,%s,%s,%s) "
+                            "ON CONFLICT(url) DO UPDATE SET name=excluded.name, "
+                            "image=COALESCE(excluded.image, products.image) RETURNING id",
+                            (it.store, it.name, it.url, it.image),
+                        )
+                        pid = cur.fetchone()["id"]
+                        cur.execute(
+                            "INSERT INTO prices(product_id,day,price,currency) VALUES(%s,%s,%s,%s) "
+                            "ON CONFLICT(product_id,day) DO UPDATE SET "
+                            "price=excluded.price, currency=excluded.currency",
+                            (pid, day, it.price, it.currency),
+                        )
+                else:
+                    self.conn.execute(
+                        "INSERT INTO products(store,name,url,image) VALUES(?,?,?,?) "
+                        "ON CONFLICT(url) DO UPDATE SET name=excluded.name, "
+                        "image=COALESCE(excluded.image, products.image)",
+                        (it.store, it.name, it.url, it.image),
+                    )
+                    pid = self.conn.execute(
+                        "SELECT id FROM products WHERE url=?", (it.url,)
+                    ).fetchone()["id"]
+                    self.conn.execute(
+                        "INSERT OR REPLACE INTO prices(product_id,day,price,currency) VALUES(?,?,?,?)",
+                        (pid, day, it.price, it.currency),
+                    )
+
+    def prices_on(self, day: str) -> list[Any]:
+        return self._fetchall(
+            "SELECT p.id AS product_id, p.store, p.name, p.url, pr.price, pr.currency "
+            "FROM prices pr JOIN products p ON p.id=pr.product_id WHERE pr.day=? "
+            "ORDER BY p.store, p.name",
+            (day,),
+        )
+
+    def history_before(self, product_id: int, day: str) -> list[tuple[str, float]]:
+        rows = self._fetchall(
+            "SELECT day, price FROM prices WHERE product_id=? AND day<? ORDER BY day DESC",
+            (product_id, day),
+        )
+        return [(r["day"], float(r["price"])) for r in rows]
+
+    def latest_day(self) -> str | None:
+        row = self._fetchone("SELECT MAX(day) AS d FROM prices")
+        return row["d"] if row and row["d"] else None
+
+    def list_stores(self) -> list[str]:
+        rows = self._fetchall("SELECT DISTINCT store FROM products ORDER BY store")
+        return [r["store"] for r in rows]
+
+    def all_series(self) -> list[dict]:
+        products = self._fetchall("SELECT id, store, name, url, image FROM products ORDER BY store, name")
+        price_rows = self._fetchall(
+            "SELECT product_id, day, price, currency FROM prices ORDER BY product_id, day"
+        )
+        by_pid: dict[int, list[Any]] = {}
+        for r in price_rows:
+            by_pid.setdefault(r["product_id"], []).append(r)
+
+        out = []
+        for p in products:
+            rows = by_pid.get(p["id"], [])
+            if rows:
+                out.append({
+                    "id": p["id"],
+                    "store": p["store"],
+                    "name": p["name"],
+                    "url": p["url"],
+                    "image": p["image"],
+                    "currency": rows[-1]["currency"],
+                    "series": [(r["day"], float(r["price"])) for r in rows],
+                })
+        return out
+
+    def search_catalog(self, query: str = "", store: str | None = None, limit: int = 60) -> list[dict]:
+        """Consulta optimizada para la API web: filtra por texto/tienda y agrega métricas."""
+        clauses = []
+        params: list[Any] = []
+        for tok in query.strip().split():
+            clauses.append("LOWER(p.name) LIKE ?")
+            params.append(f"%{tok.lower()}%")
+        if store:
+            clauses.append("p.store = ?")
+            params.append(store)
+
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        products = self._fetchall(
+            f"SELECT p.id, p.store, p.name, p.url, p.image FROM products p {where} "
+            f"ORDER BY p.store, p.name LIMIT ?",
+            (*params, limit),
+        )
+        if not products:
+            return []
+
+        pids = [p["id"] for p in products]
+        placeholders = ",".join("?" for _ in pids)
+        price_rows = self._fetchall(
+            f"SELECT product_id, day, price, currency FROM prices "
+            f"WHERE product_id IN ({placeholders}) ORDER BY product_id, day",
+            tuple(pids),
+        )
+        by_pid: dict[int, list[Any]] = {}
+        for r in price_rows:
+            by_pid.setdefault(r["product_id"], []).append(r)
+
+        out = []
+        for p in products:
+            rows = by_pid.get(p["id"], [])
+            if not rows:
+                continue
+            prices = [float(r["price"]) for r in rows]
+            latest = prices[-1]
+            prev = prices[-2] if len(prices) >= 2 else latest
+            change_pct = round((latest - prev) / prev * 100, 1) if prev else 0.0
+            out.append({
+                "id": p["id"],
+                "store": p["store"],
+                "name": p["name"],
+                "url": p["url"],
+                "image": p["image"],
+                "currency": rows[-1]["currency"],
+                "latest_day": rows[-1]["day"],
+                "latest_price": round(latest, 2),
+                "prev_price": round(prev, 2),
+                "min_price": round(min(prices), 2),
+                "change_pct": change_pct,
+                "series": [{"day": r["day"], "price": float(r["price"])} for r in rows],
+            })
+        return out
+
+    def get_product(self, product_id: int) -> dict | None:
+        p = self._fetchone(
+            "SELECT id, store, name, url, image FROM products WHERE id=?", (product_id,)
+        )
+        if not p:
+            return None
+        rows = self._fetchall(
+            "SELECT day, price, currency FROM prices WHERE product_id=? ORDER BY day",
+            (product_id,),
+        )
+        prices = [float(r["price"]) for r in rows]
+        return {
+            "id": p["id"],
+            "store": p["store"],
+            "name": p["name"],
+            "url": p["url"],
+            "image": p["image"],
+            "currency": rows[-1]["currency"] if rows else "PEN",
+            "latest_price": round(prices[-1], 2) if prices else None,
+            "min_price": round(min(prices), 2) if prices else None,
+            "series": [{"day": r["day"], "price": float(r["price"])} for r in rows],
+        }
