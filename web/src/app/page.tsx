@@ -50,6 +50,8 @@ function HomeInner() {
       }
     } else if (!urlQuery) {
       setSubmittedQuery(null);
+      setSearchInput("");
+      setSelectedCategory("all");
     }
   }, [urlQuery, urlCat]);
 

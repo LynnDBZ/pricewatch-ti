@@ -365,6 +365,35 @@ export function SearchPanel({
 
   const searchedCategory = externalQuery?.category || activeCategory || "all";
 
+  const handleChangeSearchCategory = (nextCatId: string) => {
+    const prevCat = RETAIL_CATEGORIES.find((c) => c.id === searchedCategory);
+    const nextCat = RETAIL_CATEGORIES.find((c) => c.id === nextCatId);
+    const currentText = (externalQuery?.text || searchInput).trim();
+    const isPrevDefault =
+      Boolean(prevCat?.defaultQuery) &&
+      currentText.toLowerCase() === prevCat!.defaultQuery.toLowerCase();
+
+    if (nextCatId === "all") {
+      if (currentText.length >= 2) {
+        onTriggerSearch(currentText, "all");
+      } else {
+        onCategoryChange("all");
+      }
+      return;
+    }
+
+    const nextQuery =
+      isPrevDefault || currentText.length < 2
+        ? nextCat?.defaultQuery || currentText
+        : currentText;
+
+    if (nextQuery.length >= 2) {
+      onTriggerSearch(nextQuery, nextCatId);
+    } else {
+      onCategoryChange(nextCatId);
+    }
+  };
+
   const handleLoadMore = async () => {
     if (!externalQuery || loadingMore || loading || !hasMore) return;
     const nextOffset = offset + 25;
@@ -656,7 +685,7 @@ export function SearchPanel({
           localDeptFilter={localDeptFilter}
           searchedCategory={searchedCategory}
           onSelectLocalDept={setLocalDeptFilter}
-          onChangeSearchCategory={onCategoryChange}
+          onChangeSearchCategory={handleChangeSearchCategory}
         />
 
         {errorMsg && (
@@ -700,7 +729,7 @@ export function SearchPanel({
                 localDeptFilter={localDeptFilter}
                 searchedCategory={searchedCategory}
                 onSelectLocal={setLocalDeptFilter}
-                onChangeSearchCategory={onCategoryChange}
+                onChangeSearchCategory={handleChangeSearchCategory}
               />
             </div>
 
@@ -717,7 +746,7 @@ export function SearchPanel({
                       setStoreFilter("all");
                       setLocalDeptFilter("all");
                       if (searchedCategory !== "all") {
-                        onCategoryChange("all");
+                        handleChangeSearchCategory("all");
                       }
                     }}
                     className="mt-3 h-8 rounded-lg border border-border-subtle bg-surface px-3.5 text-xs font-semibold text-ink transition hover:border-border-strong hover:bg-surface-subtle"

@@ -29,7 +29,7 @@ export function CategorySidebar({
     <aside className={wrapperCls}>
       <div className="mb-1 flex items-center justify-between px-2.5 py-1">
         <h3 className="text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
-          Departamentos
+          Categorías
         </h3>
         {localDeptFilter !== "all" && (
           <button
