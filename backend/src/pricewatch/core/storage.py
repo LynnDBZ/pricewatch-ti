@@ -334,28 +334,78 @@ class Database:
                 self.conn.execute("UPDATE search_cache SET hits = hits + 1 WHERE query_norm=?", (query_norm,))
         return json.loads(row["payload"])
 
-    def save_daily_search(self, query_norm: str, day: str, payload: dict) -> None:
+    def save_daily_search(
+        self,
+        query_norm: str,
+        day: str,
+        payload: dict,
+        *,
+        increment_hits: bool = True,
+    ) -> None:
         """Guarda/reemplaza el resultado cacheado de la búsqueda para la fecha dada."""
         from datetime import datetime, timezone
 
         raw = json.dumps(payload, ensure_ascii=False)
         now = datetime.now(timezone.utc).isoformat()
+        hits_expr = "search_cache.hits + 1" if increment_hits else "search_cache.hits"
         with self._lock, self.conn:
             if self.backend == "postgres":
                 with self.conn.cursor() as cur:
                     cur.execute(
                         "INSERT INTO search_cache(query_norm,day,payload,hits,updated_at) VALUES(%s,%s,%s,1,%s) "
                         "ON CONFLICT(query_norm) DO UPDATE SET day=excluded.day, payload=excluded.payload, "
-                        "hits=search_cache.hits + 1, updated_at=excluded.updated_at",
+                        f"hits={hits_expr}, updated_at=excluded.updated_at",
                         (query_norm, day, raw, now),
                     )
             else:
                 self.conn.execute(
                     "INSERT INTO search_cache(query_norm,day,payload,hits,updated_at) VALUES(?,?,?,1,?) "
                     "ON CONFLICT(query_norm) DO UPDATE SET day=excluded.day, payload=excluded.payload, "
-                    "hits=search_cache.hits + 1, updated_at=excluded.updated_at",
+                    f"hits={hits_expr}, updated_at=excluded.updated_at",
                     (query_norm, day, raw, now),
                 )
+
+    def saved_search_queries(self, limit: int = 20) -> list[dict]:
+        """Devuelve búsquedas únicas guardadas en search_cache (sin paginación) ordenadas por popularidad."""
+        rows = self._fetchall(
+            "SELECT query_norm, day, payload, hits, updated_at FROM search_cache "
+            "ORDER BY hits DESC, COALESCE(updated_at, day) DESC LIMIT ?",
+            (limit * 4,),
+        )
+        seen: set[tuple[str, str]] = set()
+        out: list[dict] = []
+        for r in rows:
+            q_norm = (r["query_norm"] or "").strip()
+            if not q_norm or ":off" in q_norm:
+                continue
+            category = "all"
+            fallback_raw = q_norm
+            if ":" in q_norm:
+                cat_part, _, rest = q_norm.partition(":")
+                category = cat_part.strip().lower() or "all"
+                fallback_raw = rest.strip() or q_norm
+            raw_q = fallback_raw
+            try:
+                data = json.loads(r["payload"])
+                q_info = data.get("query") or {}
+                raw_q = (q_info.get("raw") or fallback_raw).strip()
+                if q_info.get("category"):
+                    category = str(q_info["category"]).strip().lower() or category
+            except (json.JSONDecodeError, TypeError):
+                pass
+            key = (category, raw_q.lower())
+            if not raw_q or len(raw_q) < 2 or key in seen:
+                continue
+            seen.add(key)
+            out.append({
+                "query_norm": q_norm,
+                "raw": raw_q,
+                "category": category,
+                "hits": r["hits"],
+            })
+            if len(out) >= limit:
+                break
+        return out
 
     def recent_searches(self, limit: int = 8) -> list[dict]:
         """Devuelve las últimas búsquedas / tendencias ordenadas por recencia y frecuencia."""
