@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -68,15 +69,11 @@ class Database:
         self._lock = threading.RLock()
         self.backend = "postgres" if _is_postgres(target) else "sqlite"
         if self.backend == "postgres":
-            import psycopg
-            from psycopg.rows import dict_row
-
-            self.conn = psycopg.connect(target, row_factory=dict_row)
-            with self.conn.cursor() as cur:
+            self._pg_connect()
+            with self.conn.transaction(), self.conn.cursor() as cur:
                 cur.execute(POSTGRES_SCHEMA)
                 cur.execute("ALTER TABLE search_cache ADD COLUMN IF NOT EXISTS hits INTEGER NOT NULL DEFAULT 1")
                 cur.execute("ALTER TABLE search_cache ADD COLUMN IF NOT EXISTS updated_at TEXT")
-            self.conn.commit()
         else:
             if target != ":memory:":
                 Path(target).parent.mkdir(parents=True, exist_ok=True)
@@ -90,25 +87,57 @@ class Database:
                 self.conn.execute("ALTER TABLE search_cache ADD COLUMN updated_at TEXT")
             self.conn.commit()
 
+    def _pg_connect(self) -> None:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        self.conn = psycopg.connect(self.target, row_factory=dict_row, autocommit=True)
+
+    def _ensure_pg_conn(self) -> None:
+        if self.backend == "postgres" and getattr(self.conn, "closed", False):
+            self._pg_connect()
+
+    @contextmanager
+    def _tx(self):
+        with self._lock:
+            if self.backend == "postgres":
+                self._ensure_pg_conn()
+                with self.conn.transaction():
+                    yield
+            else:
+                with self.conn:
+                    yield
+
     def _sql(self, query: str) -> str:
         return query.replace("?", "%s") if self.backend == "postgres" else query
+
+    def _pg_query(self, query: str, params: tuple[Any, ...], *, one: bool) -> Any:
+        import psycopg
+
+        self._ensure_pg_conn()
+        for attempt in range(2):
+            try:
+                with self.conn.cursor() as cur:
+                    cur.execute(query, params)
+                    return cur.fetchone() if one else cur.fetchall()
+            except psycopg.OperationalError:
+                if attempt == 0:
+                    self._pg_connect()
+                    continue
+                raise
 
     def _fetchall(self, query: str, params: tuple[Any, ...] = ()) -> list[Any]:
         q = self._sql(query)
         with self._lock:
             if self.backend == "postgres":
-                with self.conn.cursor() as cur:
-                    cur.execute(q, params)
-                    return cur.fetchall()
+                return self._pg_query(q, params, one=False)
             return self.conn.execute(q, params).fetchall()
 
     def _fetchone(self, query: str, params: tuple[Any, ...] = ()) -> Any:
         q = self._sql(query)
         with self._lock:
             if self.backend == "postgres":
-                with self.conn.cursor() as cur:
-                    cur.execute(q, params)
-                    return cur.fetchone()
+                return self._pg_query(q, params, one=True)
             return self.conn.execute(q, params).fetchone()
 
     def close(self) -> None:
@@ -124,7 +153,7 @@ class Database:
     def save(self, items: list[Item], day: str) -> None:
         if not items:
             return
-        with self._lock, self.conn:
+        with self._tx():
             for it in items:
                 if self.backend == "postgres":
                     with self.conn.cursor() as cur:
@@ -326,7 +355,7 @@ class Database:
         )
         if not row:
             return None
-        with self.conn:
+        with self._tx():
             if self.backend == "postgres":
                 with self.conn.cursor() as cur:
                     cur.execute("UPDATE search_cache SET hits = hits + 1 WHERE query_norm=%s", (query_norm,))
@@ -348,7 +377,7 @@ class Database:
         raw = json.dumps(payload, ensure_ascii=False)
         now = datetime.now(timezone.utc).isoformat()
         hits_expr = "search_cache.hits + 1" if increment_hits else "search_cache.hits"
-        with self._lock, self.conn:
+        with self._tx():
             if self.backend == "postgres":
                 with self.conn.cursor() as cur:
                     cur.execute(
@@ -466,7 +495,7 @@ class Database:
 
         if len(out) < limit:
             extra_rows = self._fetchall(
-                "SELECT DISTINCT name FROM products ORDER BY id DESC LIMIT ?",
+                "SELECT name FROM products GROUP BY name ORDER BY MAX(id) DESC LIMIT ?",
                 (limit - len(out),),
             )
             for r in extra_rows:
