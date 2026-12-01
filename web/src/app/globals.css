@@ -2,8 +2,8 @@
 
 @theme {
   /* Tipografía */
-  --font-sans: var(--font-ui), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-code), ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
   /* Superficies (60-30-10 neutra fría) */
   --color-canvas: #f5f6f8;
