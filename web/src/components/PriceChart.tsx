@@ -28,11 +28,11 @@ export function PriceChart({ series, currency, compact = false }: PriceChartProp
   const values = series.map((p) => p.price);
   const lo = Math.min(...values);
   const hi = Math.max(...values);
-  const span = hi - lo || 1;
+  const span = hi - lo;
 
   const coords = series.map((pt, i) => {
     const x = padX + (i * (w - padX * 2)) / (series.length - 1);
-    const y = h - padY - ((pt.price - lo) / span) * (h - padY * 2);
+    const y = span === 0 ? h / 2 : h - padY - ((pt.price - lo) / span) * (h - padY * 2);
     return { x, y, ...pt };
   });
 
@@ -78,7 +78,8 @@ export function PriceChart({ series, currency, compact = false }: PriceChartProp
 
       <svg
         viewBox={`0 0 ${w} ${h}`}
-        className="w-full rounded-lg border border-gray-200 bg-gray-50/70"
+        className="w-full cursor-crosshair rounded-lg border border-gray-200 bg-gray-50/70 select-none"
+        onMouseLeave={() => setHoverIdx(null)}
       >
         <polygon fill={isDownOrEqual ? "rgba(15,118,110,0.12)" : "rgba(220,38,38,0.10)"} points={area} />
         <polyline
@@ -89,21 +90,45 @@ export function PriceChart({ series, currency, compact = false }: PriceChartProp
           strokeLinejoin="round"
           points={polyline}
         />
-        {coords.map((c, idx) => (
-          <g key={c.day}>
-            <circle
-              cx={c.x}
-              cy={c.y}
-              r={hoverIdx === idx ? 5.5 : 3.5}
-              fill={hoverIdx === idx ? "#111827" : stroke}
-              stroke="#ffffff"
-              strokeWidth="1.5"
-              className="cursor-pointer transition-all"
+        {active && (
+          <line
+            x1={active.x}
+            y1={padY / 2}
+            x2={active.x}
+            y2={h - padY / 2}
+            stroke="#94a3b8"
+            strokeWidth="1"
+            strokeDasharray="3 3"
+          />
+        )}
+        {coords.map((c, idx) => {
+          const prevX = idx === 0 ? 0 : (coords[idx - 1].x + c.x) / 2;
+          const nextX = idx === coords.length - 1 ? w : (c.x + coords[idx + 1].x) / 2;
+          return (
+            <g
+              key={c.day}
               onMouseEnter={() => setHoverIdx(idx)}
-              onMouseLeave={() => setHoverIdx(null)}
-            />
-          </g>
-        ))}
+              onClick={() => setHoverIdx(idx)}
+            >
+              <rect
+                x={prevX}
+                y={0}
+                width={Math.max(1, nextX - prevX)}
+                height={h}
+                fill="transparent"
+              />
+              <circle
+                cx={c.x}
+                cy={c.y}
+                r={hoverIdx === idx ? 5.5 : 3.5}
+                fill={hoverIdx === idx ? "#111827" : stroke}
+                stroke="#ffffff"
+                strokeWidth="1.5"
+                className="pointer-events-none transition-all"
+              />
+            </g>
+          );
+        })}
       </svg>
 
       <div className="flex justify-between text-[11px] text-gray-400">

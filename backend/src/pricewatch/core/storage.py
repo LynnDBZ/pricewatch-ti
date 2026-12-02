@@ -245,8 +245,10 @@ class Database:
 
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         products = self._fetchall(
-            f"SELECT p.id, p.store, p.name, p.url, p.image FROM products p {where} "
-            f"ORDER BY p.store, p.name LIMIT ?",
+            f"SELECT p.id, p.store, p.name, p.url, p.image "
+            f"FROM products p LEFT JOIN prices pr ON pr.product_id = p.id {where} "
+            f"GROUP BY p.id, p.store, p.name, p.url, p.image "
+            f"ORDER BY COALESCE(MAX(pr.day), '') DESC, p.id DESC LIMIT ?",
             (*params, limit),
         )
         if not products:

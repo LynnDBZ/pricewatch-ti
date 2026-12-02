@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, Cpu } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { LiveMatchItem, MatchTier, ProductGroup, getSpecSummaryLine } from "@/lib/types";
 import { discountPct, saveProductGroup } from "@/lib/grouping";
 import { PriceDisplay } from "./PriceDisplay";
+import { ProductImage } from "./ProductImage";
 import { StoreBadge } from "./StoreBadge";
 
 interface ProductCardProps {
@@ -57,16 +58,12 @@ export function ProductListRow({ group: g, onCompare }: ProductCardProps) {
     <div className="group flex flex-col justify-between gap-3 rounded-xl border border-border-subtle bg-surface px-3.5 py-2.5 shadow-card transition-all hover:border-border-strong hover:shadow-card-hover sm:flex-row sm:items-center">
       <div className="flex min-w-0 flex-1 items-center gap-3.5">
         <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-surface-subtle p-1.5">
-          {it.image ? (
-            <img
-              src={it.image}
-              alt={it.name}
-              className="max-h-full max-w-full object-contain mix-blend-multiply"
-              loading="lazy"
-            />
-          ) : (
-            <Cpu className="h-5 w-5 text-ink-muted" />
-          )}
+          <ProductImage
+            src={it.image}
+            alt={it.name}
+            fallbackClassName="h-5 w-5 text-ink-muted"
+            loading="lazy"
+          />
         </div>
 
         <div className="min-w-0 flex-1">
@@ -152,16 +149,13 @@ export function ProductGridCard({ group: g, onCompare }: ProductCardProps) {
         onClick={() => onCompare(g.key)}
         className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-[8px] bg-surface-subtle p-3 text-left"
       >
-        {it.image ? (
-          <img
-            src={it.image}
-            alt={it.name}
-            className="max-h-full max-w-full object-contain mix-blend-multiply transition-transform duration-200 group-hover:scale-[1.03]"
-            loading="lazy"
-          />
-        ) : (
-          <Cpu className="h-8 w-8 text-ink-muted" />
-        )}
+        <ProductImage
+          src={it.image}
+          alt={it.name}
+          className="max-h-full max-w-full object-contain mix-blend-multiply transition-transform duration-200 group-hover:scale-[1.03]"
+          fallbackClassName="h-8 w-8 text-ink-muted"
+          loading="lazy"
+        />
 
         <div className="absolute top-2 left-2">
           <StoreBadge bestStore={best.store} stores={storeNames} variant="overlay" />
