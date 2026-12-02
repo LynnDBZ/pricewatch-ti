@@ -22,6 +22,7 @@ class StoreCfg:
     api_query: str = "laptop"  # solo vtex_api: texto de búsqueda
     category_regex: str | None = None  # solo vtex_api: la categoría final debe cumplirla
     search_url: str | None = None      # plantilla para búsqueda en vivo ({query})
+    sales_channel: str = "1"           # política comercial (sc=) permitida en VTEX
 
 
 @dataclass

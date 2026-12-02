@@ -204,11 +204,9 @@ def _extract_vtex_raw_specs(p: dict) -> str | None:
     return " | ".join(parts) if parts else None
 
 
-_NON_WEB_CHANNEL_RE = re.compile(r"[?&]sc=(?!1(?:&|$))\d+")
-
-
 def parse_vtex(products: list[dict], base_url: str, cfg: StoreCfg,
                apply_category_filter: bool = True) -> list[Item]:
+    non_web_channel_re = re.compile(rf"[?&]sc=(?!{re.escape(cfg.sales_channel)}(?:&|$))\d+")
     items = []
     for p in products:
         price = None
@@ -220,7 +218,7 @@ def parse_vtex(products: list[dict], base_url: str, cfg: StoreCfg,
             )
             for s in sellers:
                 add_link = str(s.get("addToCartLink") or "")
-                if add_link and _NON_WEB_CHANNEL_RE.search(add_link):
+                if add_link and non_web_channel_re.search(add_link):
                     continue
                 o = s.get("commertialOffer") or {}
                 if (

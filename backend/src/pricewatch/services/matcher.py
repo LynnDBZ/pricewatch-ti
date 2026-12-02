@@ -30,7 +30,8 @@ ACCESSORY_WORDS = {
     "vidrio", "rack", "brazo", "hub", "dock", "pad", "limpiador", "repuesto",
     "case", "carcasa", "sleeve", "mesa", "teclado", "mouse", "audifono",
     "audifonos", "auricular", "auriculares", "parlante", "bateria", "skin",
-    "monitor", "motherboard", "silla",
+    "monitor", "motherboard", "silla", "correa", "tinta", "botella",
+    "cartucho", "toner", "control", "remoto", "fuente",
 }
 
 TOY_WORDS = {
@@ -293,7 +294,14 @@ def score_item(item: Item, parsed: ParsedQuery) -> MatchedItem | None:
     elif parsed.target_category in ("monitor", "auriculares", "accesorio", "motherboard", "gpu"):
         if item_specs.category != parsed.target_category:
             return None
-    elif parsed.target_category == "componentes" and item_specs.category not in ("motherboard", "gpu"):
+    elif (
+        parsed.target_category == "componentes" and item_specs.category not in ("motherboard", "gpu")
+    ) or (
+        parsed.target_category != "producto"
+        and parsed.target_category != "componentes"
+        and item_specs.category != "producto"
+        and item_specs.category != parsed.target_category
+    ):
         return None
 
     if not parsed.allow_accessories and (title_words & ACCESSORY_WORDS):

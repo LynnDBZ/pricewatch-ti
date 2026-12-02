@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Cpu, Sparkles, TrendingDown } from "lucide-react";
+import { Sparkles, TrendingDown } from "lucide-react";
+import { ProductImage } from "./ProductImage";
 import { CatalogItem, DropItem, ProductGroup, formatPrice } from "@/lib/types";
 import { saveProductGroup } from "@/lib/grouping";
 import { StoreBadge } from "./StoreBadge";
@@ -192,15 +193,11 @@ export function Hero3DPriceStage({ items }: Hero3DPriceStageProps) {
 
             <div className="flex items-center gap-3.5">
               <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-xl bg-surface-subtle p-2">
-                {current.image ? (
-                  <img
-                    src={current.image}
-                    alt={current.name}
-                    className="max-h-full max-w-full object-contain mix-blend-multiply"
-                  />
-                ) : (
-                  <Cpu className="h-8 w-8 text-ink-muted" />
-                )}
+                <ProductImage
+                  src={current.image}
+                  alt={current.name}
+                  fallbackClassName="h-8 w-8 text-ink-muted"
+                />
               </div>
 
               <div className="min-w-0 flex-1">

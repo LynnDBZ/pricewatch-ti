@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, ArrowUpRight, Cpu, Search, Send, Sparkles, Trash2, X } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Search, Send, Sparkles, Trash2, X } from "lucide-react";
+import { ProductImage } from "./ProductImage";
 import { API_URL, ChatBlock, ChatMessage, ChatSpecMetric, ProductGroup, formatPrice } from "@/lib/types";
 import { saveProductGroup } from "@/lib/grouping";
 import { PriceDisplay } from "./PriceDisplay";
@@ -426,15 +427,11 @@ function ChatBlockView({
 
                 <div className="mt-1.5 flex gap-2.5">
                   <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-surface-subtle p-1">
-                    {item.image ? (
-                      <img
-                        src={item.image}
-                        alt={item.name}
-                        className="max-h-full max-w-full object-contain mix-blend-multiply"
-                      />
-                    ) : (
-                      <Cpu className="h-5 w-5 text-ink-muted" />
-                    )}
+                    <ProductImage
+                      src={item.image}
+                      alt={item.name}
+                      fallbackClassName="h-5 w-5 text-ink-muted"
+                    />
                   </div>
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="line-clamp-2 text-xs font-semibold text-ink">{item.name}</div>

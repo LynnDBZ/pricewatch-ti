@@ -20,7 +20,9 @@ NON_LAPTOP_CATEGORY_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("gpu", re.compile(r"\b(?:tarjeta\s+de\s+video|tarjeta\s+grafica)\b")),
     ("accesorio", re.compile(
         r"\b(?:mochila|funda|maletin|cargador|cable|adaptador|soporte|cooler|estuche|"
-        r"protector|mica|teclado|mouse|parlante|silla|escritorio|alfombrilla|mousepad)\b"
+        r"protector|mica|teclado|mouse|parlante|silla|escritorio|alfombrilla|mousepad|"
+        r"correa|botella\s+de\s+tinta|tinta\s+refill|cartucho|toner|control\s+remoto|"
+        r"fuente\s+de\s+poder|refrigeracion\s+liquida)\b"
     )),
 ]
 
@@ -83,10 +85,24 @@ class ProductSpecs:
 
 def detect_category(title: str) -> str:
     low = _ascii_lower(title)
+    head = low.split("+")[0]
     for cat, pat in NON_LAPTOP_CATEGORY_PATTERNS:
-        head = low.split("+")[0]
         if pat.search(head):
             return cat
+    if re.search(r"\b(?:consola\s+portatil|nintendo\s+switch|playstation|xbox\s+(?:series|one))\b", head):
+        return "consola"
+    if re.search(r"\b(?:smartwatch|reloj\s+inteligente|redmi\s+watch|apple\s+watch|galaxy\s+watch)\b", head):
+        return "smartwatch"
+    if re.search(r"\b(?:aire\s+acondicionado|climatizador)\b", head):
+        return "aire_acondicionado"
+    if re.search(r"\b(?:refrigeradora?|frigobar|congelador)\b", head):
+        return "refrigeradora"
+    if re.search(r"\b(?:lavadora|lavaseca|secadora)\b", head):
+        return "lavadora"
+    if re.search(r"\b(?:impresora|multifuncional|ecotank)\b", head):
+        return "impresora"
+    if re.search(r"\b(?:televisor|smart\s*tv)\b", head):
+        return "televisor"
     if re.search(r"\b(?:laptop|notebook|ultrabook|macbook|chromebook|portatil)\b", low):
         return "laptop"
     if re.search(r"\b(?:tablet|tablets|ipad|galaxy\s+tab)\b", low):

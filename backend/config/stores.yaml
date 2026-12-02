@@ -26,6 +26,7 @@ stores:
     start_url: https://www.promart.pe/tecnologia/laptops?PS=1
     api_query: laptop
     category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'   # solo categorías de laptops
+    sales_channel: "2"
     currency: PEN
     max_pages: 4              # 50 productos por lote
 
@@ -66,6 +67,7 @@ stores:
     start_url: https://www.wong.pe/tecnologia/computo/laptops
     api_query: laptop
     category_regex: '^(laptops?|notebooks?|ultrabooks?|macbooks?|chromebooks?|port[aá]tiles?)\b'
+    sales_channel: "70"
     currency: PEN
     max_pages: 3
 

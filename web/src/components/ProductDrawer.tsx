@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, Cpu, X } from "lucide-react";
+import { ArrowUpRight, X } from "lucide-react";
+import { ProductImage } from "./ProductImage";
 import { ProductGroup, formatPrice, getSpecEntries } from "@/lib/types";
 import { saveProductGroup } from "@/lib/grouping";
 import { PriceDisplay } from "./PriceDisplay";
@@ -61,15 +62,11 @@ export function ProductDrawer({ group, onClose }: ProductDrawerProps) {
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pw-scroll px-5 py-4">
           <div className="space-y-3">
             <div className="flex h-44 w-full items-center justify-center rounded-xl bg-surface-subtle p-4">
-              {group.primary.image ? (
-                <img
-                  src={group.primary.image}
-                  alt={group.primary.name}
-                  className="max-h-full max-w-full object-contain mix-blend-multiply"
-                />
-              ) : (
-                <Cpu className="h-10 w-10 text-ink-muted" />
-              )}
+              <ProductImage
+                src={group.primary.image}
+                alt={group.primary.name}
+                fallbackClassName="h-10 w-10 text-ink-muted"
+              />
             </div>
 
             <div className="flex items-center justify-between rounded-xl border border-border-subtle bg-surface-subtle/50 px-4 py-3">
